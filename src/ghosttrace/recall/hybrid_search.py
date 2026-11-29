@@ -8,13 +8,13 @@ from collections import defaultdict
 
 from pydantic import BaseModel, Field
 
-from ghosttrace.config import RecallConfig, load_config
+from ghosttrace.config import IndexingConfig, RecallConfig, load_config
 from ghosttrace.schemas import CaptureRecord, ChunkType
 from ghosttrace.storage.db import search_chunks_fts
 from ghosttrace.storage.indexer import (
-    HashProjectionEmbedder,
     TextEmbedder,
     cosine_similarity,
+    create_embedder,
     unpack_embedding,
 )
 
@@ -57,15 +57,16 @@ class HybridSearcher:
         conn: sqlite3.Connection,
         embedder: TextEmbedder | None = None,
         config: RecallConfig | None = None,
+        indexing_config: IndexingConfig | None = None,
     ) -> None:
         self.conn = conn
-        full_cfg = load_config()
-        self.config = config if config is not None else full_cfg.recall
-        self.embedder: TextEmbedder = (
-            embedder
-            if embedder is not None
-            else HashProjectionEmbedder(dim=full_cfg.indexing.embedding_dim)
-        )
+        full_cfg = load_config() if (config is None or (embedder is None and indexing_config is None)) else None
+        self.config = config if config is not None else full_cfg.recall  # type: ignore[union-attr]
+        if embedder is not None:
+            self.embedder: TextEmbedder = embedder
+        else:
+            idx_cfg = indexing_config if indexing_config is not None else full_cfg.indexing  # type: ignore[union-attr]
+            self.embedder = create_embedder(idx_cfg)
 
     def _vector_search(
         self,
@@ -79,6 +80,7 @@ class HybridSearcher:
         if not query_vecs or not query_vecs[0]:
             return []
         q_vec = query_vecs[0]
+        expected_dim = len(q_vec)
 
         deleted_filter = "" if include_deleted else "AND cap.is_deleted = 0"
         rows = self.conn.execute(
@@ -88,7 +90,8 @@ class HybridSearcher:
                 c.capture_id,
                 c.chunk_type,
                 c.content_text,
-                c.embedding
+                c.embedding,
+                c.embedding_dim
             FROM chunks AS c
             JOIN captures AS cap ON cap.capture_id = c.capture_id
             WHERE c.embedding IS NOT NULL
@@ -98,7 +101,12 @@ class HybridSearcher:
 
         scored: list[tuple[str, str, ChunkType, str, float]] = []
         for row in rows:
+            stored_dim = row["embedding_dim"]
+            if stored_dim is not None and stored_dim != expected_dim:
+                continue
             vec = unpack_embedding(row["embedding"])
+            if len(vec) != expected_dim:
+                continue
             sim = cosine_similarity(q_vec, vec)
             if sim > 0.0:
                 scored.append(

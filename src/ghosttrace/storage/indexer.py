@@ -8,11 +8,11 @@ import re
 import sqlite3
 import struct
 import uuid
-from typing import Protocol, Sequence
+from typing import Any, Protocol, Sequence
 
 from pydantic import BaseModel
 
-from ghosttrace.config import IndexingConfig, load_config
+from ghosttrace.config import GhostTraceConfig, IndexingConfig, load_config
 from ghosttrace.schemas import CaptureRecord, ChunkRecord, ChunkType
 from ghosttrace.storage.db import insert_capture_with_chunks
 
@@ -72,6 +72,79 @@ class HashProjectionEmbedder:
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         return [self._embed_one(t) for t in texts]
+
+
+class FastEmbedTextEmbedder:
+    """Local semantic embedder backed by ``fastembed.TextEmbedding``."""
+
+    def __init__(
+        self,
+        model_name: str = "sentence-transformers/all-MiniLM-L6-v2",
+        cache_dir: str | None = "D:/GhostTraceModels",
+    ) -> None:
+        from fastembed import TextEmbedding  # type: ignore[import-not-found]
+
+        kwargs: dict[str, Any] = {"model_name": model_name}
+        if cache_dir:
+            kwargs["cache_dir"] = str(cache_dir)
+        self._model = TextEmbedding(**kwargs)
+        self.model_name = model_name
+        self.cache_dir = cache_dir
+        self._dim: int | None = None
+
+    @property
+    def dim(self) -> int:
+        if self._dim is None:
+            probe = self.embed(["dimension probe"])
+            self._dim = len(probe[0]) if probe else 384
+        return self._dim
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        raw_vecs = list(self._model.embed(texts))
+        vectors = [
+            [float(x) for x in (v.tolist() if hasattr(v, "tolist") else v)]
+            for v in raw_vecs
+        ]
+        if vectors and self._dim is None:
+            self._dim = len(vectors[0])
+        return vectors
+
+
+def create_embedder(
+    config: GhostTraceConfig | IndexingConfig | None = None,
+) -> TextEmbedder:
+    """Create the configured ``TextEmbedder``, falling back gracefully to hash projection."""
+    if config is None:
+        idx_cfg = load_config().indexing
+    elif isinstance(config, GhostTraceConfig):
+        idx_cfg = config.indexing
+    else:
+        idx_cfg = config
+
+    if idx_cfg.embedding_backend.strip().lower() == "fastembed":
+        try:
+            return FastEmbedTextEmbedder(
+                model_name=idx_cfg.embedding_model,
+                cache_dir=idx_cfg.embedding_cache_dir,
+            )
+        except Exception:
+            pass
+
+    return HashProjectionEmbedder(dim=idx_cfg.embedding_dim)
+
+
+def describe_embedder(embedder: TextEmbedder) -> str:
+    """Return a concise human-readable description of an embedder instance."""
+    if isinstance(embedder, FastEmbedTextEmbedder):
+        return (
+            f"fastembed (model={embedder.model_name}, "
+            f"cache_dir={embedder.cache_dir}, dim={embedder.dim})"
+        )
+    if isinstance(embedder, HashProjectionEmbedder):
+        return f"hash_projection (dim={embedder.dim})"
+    return f"{type(embedder).__name__} (dim={embedder.dim})"
 
 
 class SentenceTransformerEmbedder:
@@ -172,7 +245,7 @@ class CaptureIndexer:
         self.embedder: TextEmbedder = (
             embedder
             if embedder is not None
-            else HashProjectionEmbedder(dim=self.config.embedding_dim)
+            else create_embedder(self.config)
         )
 
     def _get_latest_session_capture(self, session_id: str) -> sqlite3.Row | None:

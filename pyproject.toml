@@ -12,6 +12,9 @@ dependencies = [
     "pydantic>=2.0.0",
 ]
 
+[project.scripts]
+ghosttrace = "ghosttrace.cli:main"
+
 [project.optional-dependencies]
 capture = [
     "mss>=9.0.0",
@@ -23,6 +26,9 @@ windows = [
     "uiautomation>=2.0.18; sys_platform == 'win32'",
     "winocr>=0.0.10; sys_platform == 'win32'",
 ]
+semantic = [
+    "fastembed>=0.4.0",
+]
 vlm = [
     "ollama>=0.3.0",
 ]
@@ -31,6 +37,7 @@ all = [
     "pillow>=10.0.0",
     "numpy>=1.26.0",
     "psutil>=5.9.0",
+    "fastembed>=0.4.0",
     "ollama>=0.3.0",
     "uiautomation>=2.0.18; sys_platform == 'win32'",
     "winocr>=0.0.10; sys_platform == 'win32'",

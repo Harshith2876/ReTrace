@@ -4,6 +4,17 @@ db_path = "data/ghosttrace.sqlite3"
 [capture]
 settle_debounce_ms = 1800
 max_extractions_per_min = 12
+# Empty list captures all apps; non-empty restricts capture to listed process names.
+allowed_apps = [
+    "chrome.exe",
+    "msedge.exe",
+    "brave.exe",
+    "code.exe",
+    "windowsterminal.exe",
+    "powershell.exe",
+    "acrobat.exe",
+    "powerpnt.exe",
+]
 phash_min_change_bits = 4
 phash_rapid_motion_bits = 16
 low_battery_percent = 20
@@ -62,8 +73,9 @@ ocr_force_title_keywords = [
 ]
 
 [vlm]
-# Note: Set the OLLAMA_MODELS environment variable (e.g. D:\Models\ollama)
-# to control where Ollama downloads and caches model weights such as smolvlm2:500m.
+# Disabled by default for lean Week 1 dogfooding (UIA + conditional Native OCR only).
+# Set OLLAMA_MODELS (e.g. D:\Models\ollama) if enabling local SmolVLM2 weights.
+vlm_enabled = false
 model_name = "smolvlm2:500m"
 max_payload_bytes = 1800
 jpeg_quality = 80
@@ -113,12 +125,18 @@ inactivity_timeout_ms = 300000
 max_topic_length = 240
 
 [indexing]
+embedding_backend = "fastembed"
+embedding_model = "sentence-transformers/all-MiniLM-L6-v2"
+embedding_cache_dir = "D:/GhostTraceModels"
 embedding_dim = 128
 dedup_phash_max_distance = 4
 dedup_cosine_threshold = 0.96
 chunk_max_chars = 600
 
 [recall]
+hotkey = "alt+space"
+top_k = 5
+expand_neighbors = true
 rrf_k = 60
 bm25_top_k = 20
 vector_top_k = 20

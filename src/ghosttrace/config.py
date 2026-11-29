@@ -20,10 +20,22 @@ class StorageConfig(BaseModel):
 
 
 class CaptureConfig(BaseModel):
-    """Capture, media filter, battery, and debounce defaults."""
+    """Capture, allowlist, media filter, battery, and debounce defaults."""
 
     settle_debounce_ms: int = 1800
     max_extractions_per_min: int = 12
+    allowed_apps: list[str] = Field(
+        default_factory=lambda: [
+            "chrome.exe",
+            "msedge.exe",
+            "brave.exe",
+            "code.exe",
+            "windowsterminal.exe",
+            "powershell.exe",
+            "acrobat.exe",
+            "powerpnt.exe",
+        ]
+    )
     phash_min_change_bits: int = 4
     phash_rapid_motion_bits: int = 16
     low_battery_percent: int = 20
@@ -98,6 +110,7 @@ class ExtractionConfig(BaseModel):
 class VLMConfig(BaseModel):
     """Tier 3 selective local VLM (Ollama SmolVLM2) configuration."""
 
+    vlm_enabled: bool = False
     model_name: str = "smolvlm2:500m"
     max_payload_bytes: int = 1800
     jpeg_quality: int = 80
@@ -159,6 +172,9 @@ class SessionConfig(BaseModel):
 class IndexingConfig(BaseModel):
     """Chunking, embedding, and near-duplicate suppression settings."""
 
+    embedding_backend: str = "hash"
+    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    embedding_cache_dir: str = "D:/GhostTraceModels"
     embedding_dim: int = 128
     dedup_phash_max_distance: int = 4
     dedup_cosine_threshold: float = 0.96
@@ -166,8 +182,11 @@ class IndexingConfig(BaseModel):
 
 
 class RecallConfig(BaseModel):
-    """Hybrid search and Reciprocal Rank Fusion settings."""
+    """Hybrid search, Spotlight hotkey, and Reciprocal Rank Fusion settings."""
 
+    hotkey: str = "alt+space"
+    top_k: int = 5
+    expand_neighbors: bool = True
     rrf_k: int = 60
     bm25_top_k: int = 20
     vector_top_k: int = 20

@@ -32,6 +32,7 @@ from ghosttrace.storage.session_tracker import SessionTracker
 
 TickStatus = Literal[
     "indexed",
+    "filtered_app",
     "filtered_media",
     "debounced",
     "dropped_privacy",
@@ -106,6 +107,19 @@ class IngestionPipeline:
         try:
             uia = self.uia_provider.inspect_foreground()
 
+            # Stage 0: App allowlist check (empty list captures all apps)
+            allowed_set = {
+                app.strip().lower()
+                for app in self.config.capture.allowed_apps
+                if app.strip()
+            }
+            if allowed_set and uia.app_name.strip().lower() not in allowed_set:
+                return TickResult(
+                    status="filtered_app",
+                    reason=f"Skipped frame: app '{uia.app_name}' is not in allowed_apps.",
+                    frame_wiped=True,
+                )
+
             # Stage 1: Fullscreen, active media/video, and idle/lock filter
             media_res = evaluate_media_filter(
                 uia.app_name,
@@ -153,18 +167,19 @@ class IngestionPipeline:
                 config=self.config.extraction,
             )
 
-            # Tier 3: Selective VLM
-            vlm_needed, _vlm_reason = should_run_vlm(
-                uia,
-                ocr_text,
-                power_status=power,
-                config=self.config.vlm,
-            )
+            # Tier 3: Selective VLM (bypassed when vlm_enabled is False)
             vlm_payload: VisionPayload | None = None
             vlm_ran = False
-            if vlm_needed:
-                vlm_payload = self.vlm_extractor.extract(frame, uia, ocr_text)
-                vlm_ran = vlm_payload is not None
+            if self.config.vlm.vlm_enabled:
+                vlm_needed, _vlm_reason = should_run_vlm(
+                    uia,
+                    ocr_text,
+                    power_status=power,
+                    config=self.config.vlm,
+                )
+                if vlm_needed:
+                    vlm_payload = self.vlm_extractor.extract(frame, uia, ocr_text)
+                    vlm_ran = vlm_payload is not None
         finally:
             # Strictly wipe raw pixel buffers from RAM before privacy/DB persistence
             frame.wipe()
