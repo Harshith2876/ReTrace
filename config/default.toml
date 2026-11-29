@@ -1,0 +1,183 @@
+[storage]
+db_path = "data/ghosttrace.sqlite3"
+
+[capture]
+settle_debounce_ms = 1800
+max_extractions_per_min = 12
+phash_min_change_bits = 4
+phash_rapid_motion_bits = 16
+low_battery_percent = 20
+low_battery_debounce_multiplier = 2.0
+media_blocked_apps = [
+    "vlc.exe",
+    "mpv.exe",
+    "wmplayer.exe",
+    "potplayermini64.exe",
+    "netflix.exe",
+    "spotify.exe",
+]
+media_blocked_title_keywords = [
+    "youtube",
+    "netflix",
+    "twitch",
+    "reels",
+    "shorts",
+    "tiktok",
+    "disney+",
+    "prime video",
+    "hulu",
+    "vlc media player",
+]
+idle_lock_titles = [
+    "windows default lock screen",
+    "lockapp",
+    "screen saver",
+]
+
+[extraction]
+min_uia_text_chars = 80
+ocr_force_apps = [
+    "acrobat.exe",
+    "acrord32.exe",
+    "foxitpdfreader.exe",
+    "sumatrapdf.exe",
+    "photos.exe",
+    "mspaint.exe",
+    "figma.exe",
+    "code.exe",
+    "windowsterminal.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "cmd.exe",
+]
+ocr_force_title_keywords = [
+    ".pdf",
+    "pdf",
+    "figma",
+    "miro",
+    "excalidraw",
+    "whiteboard",
+    "canvas",
+    "image viewer",
+]
+
+[vlm]
+# Note: Set the OLLAMA_MODELS environment variable (e.g. D:\Models\ollama)
+# to control where Ollama downloads and caches model weights such as smolvlm2:500m.
+model_name = "smolvlm2:500m"
+max_payload_bytes = 1800
+jpeg_quality = 80
+pause_on_low_battery = true
+eligible_categories = [
+    "diagram",
+    "chart",
+    "shopping",
+    "slides",
+    "presentation",
+    "design",
+    "browser_visual",
+]
+eligible_title_keywords = [
+    "figma",
+    "miro",
+    "excalidraw",
+    "mermaid",
+    "draw.io",
+    "lucidchart",
+    "powerpoint",
+    "google slides",
+    "keynote",
+    "amazon",
+    "ebay",
+    "etsy",
+    "shopify",
+    "chart",
+    "dashboard",
+    "grafana",
+    "architecture",
+]
+skip_plain_apps = [
+    "windowsterminal.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "cmd.exe",
+    "notepad.exe",
+    "notepad++.exe",
+    "code.exe",
+    "devenv.exe",
+    "pycharm64.exe",
+]
+
+[session]
+inactivity_timeout_ms = 300000
+max_topic_length = 240
+
+[indexing]
+embedding_dim = 128
+dedup_phash_max_distance = 4
+dedup_cosine_threshold = 0.96
+chunk_max_chars = 600
+
+[recall]
+rrf_k = 60
+bm25_top_k = 20
+vector_top_k = 20
+default_limit = 10
+
+[privacy]
+blocked_window_keywords = [
+    "incognito",
+    "inprivate",
+    "private browsing",
+    "1password",
+    "bitwarden",
+    "keepass",
+    "lastpass",
+    "dashlane",
+    "proton pass",
+    "keychain",
+]
+
+blocked_domains = [
+    "chase.com",
+    "bankofamerica.com",
+    "paypal.com",
+    "wellsfargo.com",
+    "citibank.com",
+    "capitalone.com",
+    "venmo.com",
+    "schwab.com",
+    "fidelity.com",
+    "vanguard.com",
+    "coinbase.com",
+    "binance.com",
+]
+
+# Regex patterns for secrets, tokens, and sensitive financial/PII data
+secret_patterns = [
+    # OpenAI / Anthropic / generic sk- style API keys
+    "(?i)\\bsk-(?:proj-|ant-api\\d+-)?[A-Za-z0-9_-]{20,}\\b",
+    # GitHub personal access / fine-grained tokens
+    "\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\\b",
+    "\\bgithub_pat_[A-Za-z0-9_]{20,}\\b",
+    # AWS Access Key ID
+    "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b",
+    # AWS Secret Access Key assignment
+    "(?i)(?:aws_secret_access_key|secret_access_key)\\s*[:=]\\s*['\"]?[A-Za-z0-9/+=]{40}['\"]?",
+    # Google API Key
+    "\\bAIza[0-9A-Za-z\\-_]{35}\\b",
+    # Slack tokens
+    "\\bxox[baprs]-[0-9A-Za-z-]{10,}\\b",
+    # Bearer tokens
+    "(?i)\\bBearer\\s+[A-Za-z0-9\\-._~+/]+=*\\b",
+    # PEM private key headers
+    "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----",
+    # Credit card numbers (13-19 digits with optional spaces or dashes)
+    "\\b(?:4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14}|3[47][0-9]{13}|6(?:011|5[0-9]{2})[0-9]{12}|(?:\\d{4}[ -]?){3}\\d{4})\\b",
+    # US Social Security Numbers (SSN)
+    "\\b(?!000|666|9\\d{2})\\d{3}-(?!00)\\d{2}-(?!0000)\\d{4}\\b",
+]
+
+# Shannon entropy threshold for flagging potential unlabelled high-entropy secrets
+entropy_threshold = 4.3
+min_entropy_token_length = 24

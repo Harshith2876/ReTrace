@@ -1,0 +1,153 @@
+"""Stage 1 ingestion filter: fullscreen, active media/video, idle/lock, and power throttling."""
+
+from __future__ import annotations
+
+from typing import Callable
+
+from pydantic import BaseModel
+
+from ghosttrace.config import CaptureConfig, VLMConfig, load_config
+
+
+class PowerStatus(BaseModel):
+    """Battery and power-aware throttling status."""
+
+    on_battery: bool = False
+    percent: float | None = None
+    is_low_battery: bool = False
+    debounce_multiplier: float = 1.0
+    pause_vlm: bool = False
+
+
+class MediaFilterResult(BaseModel):
+    """Outcome of Stage 1 media, fullscreen, and idle filtering."""
+
+    allowed: bool
+    reason: str
+    matched_rule: str | None = None
+
+
+def get_power_status(
+    *,
+    capture_config: CaptureConfig | None = None,
+    vlm_config: VLMConfig | None = None,
+    battery_reader: Callable[[], object | None] | None = None,
+) -> PowerStatus:
+    """Inspect system battery state via ``psutil`` (with safe desktop fallback)."""
+    full_cfg = load_config() if (capture_config is None or vlm_config is None) else None
+    cap_cfg = capture_config if capture_config is not None else full_cfg.capture  # type: ignore[union-attr]
+    v_cfg = vlm_config if vlm_config is not None else full_cfg.vlm  # type: ignore[union-attr]
+
+    battery = None
+    if battery_reader is not None:
+        battery = battery_reader()
+    else:
+        try:
+            import psutil
+
+            battery = psutil.sensors_battery()
+        except Exception:
+            battery = None
+
+    if battery is None:
+        return PowerStatus()
+
+    plugged = getattr(battery, "power_plugged", True)
+    percent = getattr(battery, "percent", None)
+    if plugged or percent is None:
+        return PowerStatus(on_battery=not bool(plugged), percent=percent)
+
+    is_low = float(percent) <= float(cap_cfg.low_battery_percent)
+    return PowerStatus(
+        on_battery=True,
+        percent=float(percent),
+        is_low_battery=is_low,
+        debounce_multiplier=cap_cfg.low_battery_debounce_multiplier if is_low else 1.0,
+        pause_vlm=bool(is_low and v_cfg.pause_on_low_battery),
+    )
+
+
+def is_fullscreen_window(
+    window_bounds: tuple[int, int, int, int] | None,
+    screen_size: tuple[int, int] | None,
+) -> bool:
+    """Return True if ``window_bounds`` (left, top, right, bottom) covers the screen."""
+    if not window_bounds or not screen_size:
+        return False
+    left, top, right, bottom = window_bounds
+    screen_w, screen_h = screen_size
+    if screen_w <= 0 or screen_h <= 0:
+        return False
+    win_w = max(0, right - left)
+    win_h = max(0, bottom - top)
+    return (
+        left <= 0
+        and top <= 0
+        and win_w >= int(screen_w * 0.98)
+        and win_h >= int(screen_h * 0.98)
+    )
+
+
+def evaluate_media_filter(
+    app_name: str | None,
+    window_title: str | None,
+    source_uri: str | None = None,
+    *,
+    is_fullscreen: bool = False,
+    window_bounds: tuple[int, int, int, int] | None = None,
+    screen_size: tuple[int, int] | None = None,
+    is_idle_or_locked: bool = False,
+    config: CaptureConfig | None = None,
+) -> MediaFilterResult:
+    """Stage 1 filter: skip fullscreen, active video/media players, and idle/locked screens."""
+    cfg = config if config is not None else load_config().capture
+
+    app_lower = (app_name or "").strip().lower()
+    title_lower = (window_title or "").strip().lower()
+    uri_lower = (source_uri or "").strip().lower()
+
+    if is_idle_or_locked:
+        return MediaFilterResult(
+            allowed=False,
+            reason="Skipped frame: system is idle or lock screen is active.",
+            matched_rule="idle_or_locked",
+        )
+
+    for lock_kw in cfg.idle_lock_titles:
+        kw = lock_kw.strip().lower()
+        if kw and (kw in app_lower or kw in title_lower):
+            return MediaFilterResult(
+                allowed=False,
+                reason=f"Skipped frame: lock/idle window matched '{lock_kw}'.",
+                matched_rule=f"idle_lock_title:{lock_kw}",
+            )
+
+    if is_fullscreen or is_fullscreen_window(window_bounds, screen_size):
+        return MediaFilterResult(
+            allowed=False,
+            reason="Skipped frame: active window is fullscreen.",
+            matched_rule="fullscreen_window",
+        )
+
+    for blocked_app in cfg.media_blocked_apps:
+        if blocked_app.strip().lower() == app_lower and app_lower:
+            return MediaFilterResult(
+                allowed=False,
+                reason=f"Skipped frame: active media player app '{app_name}'.",
+                matched_rule=f"media_blocked_app:{blocked_app}",
+            )
+
+    for media_kw in cfg.media_blocked_title_keywords:
+        kw = media_kw.strip().lower()
+        if kw and (kw in title_lower or kw in uri_lower):
+            return MediaFilterResult(
+                allowed=False,
+                reason=f"Skipped frame: active media/video heuristic matched '{media_kw}'.",
+                matched_rule=f"media_blocked_keyword:{media_kw}",
+            )
+
+    return MediaFilterResult(
+        allowed=True,
+        reason="Allowed: passed Stage 1 media, fullscreen, and idle filter.",
+        matched_rule=None,
+    )
