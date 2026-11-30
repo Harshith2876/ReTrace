@@ -265,7 +265,7 @@ class CaptureIndexer:
             """
             SELECT content_text
             FROM chunks
-            WHERE capture_id = ? AND chunk_type != 'topic'
+            WHERE capture_id = ? AND chunk_type NOT IN ('topic', 'open_tabs')
             ORDER BY chunk_index ASC
             """,
             (capture_id,),
@@ -305,6 +305,7 @@ class CaptureIndexer:
         ui_text: str | None = None,
         ocr_text: str | None = None,
         topic: str | None = None,
+        open_tabs: Sequence[str] | None = None,
         skip_duplicates: bool = True,
     ) -> IndexResult:
         """Chunk, embed, deduplicate, and atomically store a capture + child chunks."""
@@ -330,11 +331,17 @@ class CaptureIndexer:
             )
 
         effective_topic = topic if topic is not None else linked_capture.session_topic_snap
+        open_tabs_text = (
+            "\n".join(t.strip() for t in open_tabs if t and t.strip())
+            if open_tabs
+            else None
+        )
         typed_sources: list[tuple[ChunkType, str | None]] = [
             ("visual_summary", visual_summary),
             ("ui_text", ui_text),
             ("ocr_text", ocr_text),
             ("topic", effective_topic),
+            ("open_tabs", open_tabs_text),
         ]
 
         pending_chunks: list[tuple[ChunkType, str]] = []

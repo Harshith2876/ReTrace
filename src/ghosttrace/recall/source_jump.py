@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import subprocess
+import sys
 import webbrowser
 from pathlib import Path
 from typing import Callable, Literal
@@ -27,6 +30,7 @@ class JumpAction(BaseModel):
     target: str | None = None
     display_hint: str
     locator: str | None = None
+    app_name: str | None = None
 
 
 def _file_uri_to_os_path(uri: str) -> str:
@@ -64,6 +68,8 @@ def _format_locator_label(source_locator: str | None) -> str:
 def resolve_jump_target(
     source_uri: str | None,
     source_locator: str | None = None,
+    *,
+    app_name: str | None = None,
 ) -> JumpAction:
     """Resolve a stored ``source_uri`` and ``source_locator`` into an actionable ``JumpAction``."""
     if not source_uri or not source_uri.strip():
@@ -72,6 +78,7 @@ def resolve_jump_target(
             target=None,
             display_hint="No source URI available",
             locator=source_locator,
+            app_name=app_name,
         )
 
     uri = source_uri.strip()
@@ -92,6 +99,7 @@ def resolve_jump_target(
             target=os_path,
             display_hint=hint,
             locator=source_locator,
+            app_name=app_name,
         )
 
     parsed = urlparse(uri)
@@ -123,6 +131,7 @@ def resolve_jump_target(
             target=final_url,
             display_hint=hint,
             locator=source_locator,
+            app_name=app_name,
         )
 
     # Other custom URI schemes (e.g. vscode://)
@@ -134,6 +143,7 @@ def resolve_jump_target(
         target=uri,
         display_hint=hint,
         locator=source_locator,
+        app_name=app_name,
     )
 
 
@@ -144,13 +154,58 @@ def _default_file_opener(path: str) -> None:
         webbrowser.open(Path(path).resolve().as_uri())
 
 
+def _find_ide_cli(app_name: str | None) -> str | None:
+    app_lower = (app_name or "").strip().lower()
+    if app_lower == "cursor.exe":
+        candidates = ("cursor", "cursor.cmd")
+    elif app_lower == "vscodium.exe":
+        candidates = ("codium", "codium.cmd")
+    elif app_lower == "code.exe":
+        candidates = ("code", "code.cmd")
+    else:
+        return None
+    for cmd in candidates:
+        found = shutil.which(cmd)
+        if found:
+            return found
+    return None
+
+
+def reveal_in_explorer(
+    source_uri: str | None,
+    *,
+    runner: Callable[[list[str]], object] | None = None,
+) -> bool:
+    """Reveal a local ``file:///`` file or open a folder in Windows Explorer."""
+    if not source_uri or not source_uri.strip():
+        return False
+    action = resolve_jump_target(source_uri)
+    if action.kind != "local_file" or not action.target:
+        return False
+
+    os_path = action.target
+    cmd = ["explorer", os_path] if Path(os_path).is_dir() else ["explorer", f"/select,{os_path}"]
+    try:
+        if runner is not None:
+            runner(cmd)
+            return True
+        if sys.platform == "win32":
+            subprocess.Popen(cmd)
+            return True
+        _default_file_opener(os_path if Path(os_path).is_dir() else str(Path(os_path).parent))
+        return True
+    except Exception:
+        return False
+
+
 def execute_jump(
     action: JumpAction,
     *,
     url_opener: Callable[[str], object] | None = None,
     file_opener: Callable[[str], object] | None = None,
+    ide_runner: Callable[[list[str]], object] | None = None,
 ) -> bool:
-    """Execute a resolved ``JumpAction`` using OS/browser launchers.
+    """Execute a resolved ``JumpAction`` using OS/IDE/browser launchers.
 
     Returns ``False`` cleanly when ``action.kind == "none"`` or launching fails.
     """
@@ -164,9 +219,21 @@ def execute_jump(
             return result is not False
 
         if action.kind == "local_file":
-            opener = file_opener if file_opener is not None else _default_file_opener
-            result = opener(action.target)
-            return result is not False
+            if file_opener is not None:
+                result = file_opener(action.target)
+                return result is not False
+
+            ide_cli = _find_ide_cli(action.app_name)
+            if ide_cli is not None:
+                cmd = [ide_cli, "--reuse-window", action.target]
+                if ide_runner is not None:
+                    ide_runner(cmd)
+                else:
+                    subprocess.Popen(cmd)
+                return True
+
+            _default_file_opener(action.target)
+            return True
     except Exception:
         return False
 

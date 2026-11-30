@@ -193,3 +193,67 @@ def test_phash_and_semantic_duplicate_suppression(tmp_path) -> None:
         assert "Semantic" in res_sem.skipped_reason
     finally:
         conn.close()
+
+
+def test_browser_sessions_isolated_by_domain_and_open_tabs_chunk(tmp_path) -> None:
+    conn = init_db(tmp_path / "browser_domains.sqlite3")
+    try:
+        tracker = SessionTracker(conn)
+        indexer = CaptureIndexer(conn, config=IndexingConfig(embedding_dim=64))
+        t0 = 1_700_000_000_000
+
+        # Capture 1: Myntra inside chrome.exe
+        s_myntra = tracker.get_or_create_session(
+            "chrome.exe",
+            "Roadster Shirt - Google Chrome",
+            t0,
+            topic_hint="Roadster Shirt - Google Chrome",
+            source_uri="https://www.myntra.com/shirts/roadster/123",
+        )
+        assert s_myntra.session_topic == "Roadster Shirt"
+
+        # Capture 2: Same browser (chrome.exe) but switching to GitHub within 5s -> NEW session!
+        s_github = tracker.get_or_create_session(
+            "chrome.exe",
+            "Harshith2876/Traceback - Google Chrome",
+            t0 + 5_000,
+            topic_hint="Harshith2876/Traceback - Google Chrome",
+            source_uri="https://github.com/Harshith2876/Traceback",
+        )
+        assert s_github.session_id != s_myntra.session_id
+        assert s_github.session_topic == "Harshith2876/Traceback"
+        assert "Myntra" not in (s_github.session_topic or "")
+        assert "Roadster" not in (s_github.session_topic or "")
+
+        closed_myntra = get_session(conn, s_myntra.session_id)
+        assert closed_myntra is not None
+        assert closed_myntra.ended_at_ms == t0
+
+        # open_tabs are indexed as separate 'open_tabs' chunks
+        cap_gh = CaptureRecord(
+            capture_id="cap_gh_1",
+            session_id=s_github.session_id,
+            captured_at_ms=t0 + 5_000,
+            app_name="chrome.exe",
+            window_title="Harshith2876/Traceback - Google Chrome",
+            source_uri="https://github.com/Harshith2876/Traceback",
+            extraction_route="uia",
+            session_topic_snap=s_github.session_topic,
+        )
+        res = indexer.index_capture(
+            cap_gh,
+            ui_text="GhostTrace zero-disk desktop memory",
+            open_tabs=["Roadster Shirt", "Gemini Chat"],
+            skip_duplicates=False,
+        )
+        assert res.indexed is True
+        chunk_types = [
+            row["chunk_type"]
+            for row in conn.execute(
+                "SELECT chunk_type FROM chunks WHERE capture_id = 'cap_gh_1'"
+            ).fetchall()
+        ]
+        assert "ui_text" in chunk_types
+        assert "open_tabs" in chunk_types
+    finally:
+        conn.close()

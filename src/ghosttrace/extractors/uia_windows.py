@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import parse_qs, urlparse
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from ghosttrace.extractors.source_resolver import SourceResolver, extract_source_locator
 
 _YOUTUBE_HOST_RE = re.compile(r"(?:^|\.)(?:youtube\.com|youtu\.be)$", re.IGNORECASE)
 _TIME_TOKEN_RE = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(\d+)s?$", re.IGNORECASE)
@@ -25,7 +27,7 @@ _DOMAIN_PATH_RE = re.compile(
     re.IGNORECASE,
 )
 _DOMAIN_IN_TEXT_RE = re.compile(
-    r"(?:https?://[^\s<>\"']+|\b(?:[A-Za-z0-9-]+\.)+(?:com|org|net|io|dev|ai|in|co|edu|gov|app|xyz|me|info|uk|de|jp|gg|tv)(?:/[^\s<>\"']*)?)",
+    r"(?:file:///[^\s<>\"']+|https?://[^\s<>\"']+|\b(?:[A-Za-z0-9-]+\.)+(?:com|org|net|io|dev|ai|in|co|edu|gov|app|xyz|me|info|uk|de|jp|gg|tv)(?:/[^\s<>\"']*)?)",
     re.IGNORECASE,
 )
 _IGNORED_BROWSER_SCHEMES = (
@@ -87,9 +89,12 @@ class UIAContext(BaseModel):
     source_uri: str | None = None
     source_locator: str | None = None
     url_layer: str = "none"
+    resolver_layer: str = "none"
     ui_text: str = ""
+    open_tabs: list[str] = Field(default_factory=list)
     is_fullscreen: bool = False
     window_bounds: tuple[int, int, int, int] | None = None
+    document_bounds: tuple[int, int, int, int] | None = None
     screen_size: tuple[int, int] | None = None
 
 
@@ -188,13 +193,60 @@ def extract_url_from_text_fallback(text: str) -> str | None:
     return None
 
 
+_NOISY_ICON_RE = re.compile(r"^[+\-]?\d{1,2}$|^[^\w\s]{1,4}$")
+_TAB_STATUS_SUFFIX_RE = re.compile(
+    r"\s*[-–—]\s*(?:Google Chrome|Microsoft Edge|Brave|Mozilla Firefox|Opera|Audio playing|Memory usage.*)$",
+    re.IGNORECASE,
+)
+
+
+def _is_body_noise_line(line: str) -> bool:
+    stripped = line.strip()
+    if len(stripped) <= 2:
+        return True
+    if _NOISY_ICON_RE.match(stripped):
+        return True
+    return False
+
+
+def _clean_tab_title(raw_title: str) -> str:
+    cleaned = " ".join((raw_title or "").split()).strip()
+    if not cleaned:
+        return ""
+    cleaned = _TAB_STATUS_SUFFIX_RE.sub("", cleaned).strip()
+    if cleaned.lower() in {"new tab", "close", "close tab", "search tabs", "x"}:
+        return ""
+    return cleaned
+
+
+_VSCODE_MENU_NOISE = frozenset(
+    {
+        "file",
+        "edit",
+        "selection",
+        "view",
+        "go",
+        "run",
+        "terminal",
+        "help",
+        "file edit selection view go run terminal help",
+        "open editors",
+        "outline",
+        "timeline",
+    }
+)
+_IDE_APPS = frozenset({"code.exe", "cursor.exe", "vscodium.exe"})
+
+
 def clean_ui_text_lines(
     lines: list[str],
     *,
     is_browser: bool = False,
+    is_ide: bool = False,
     window_title: str = "",
+    max_chars: int = 5500,
 ) -> str:
-    """Deduplicate UI lines and strip noisy Windows taskbar or browser tab-bar clutter."""
+    """Deduplicate UI lines and strip noisy Windows taskbar, browser, or IDE menu-bar clutter."""
     clean_title = re.sub(
         r"\s*[-–—]\s*(?:Google Chrome|Microsoft Edge|Brave|Mozilla Firefox|Opera)\s*$",
         "",
@@ -203,10 +255,12 @@ def clean_ui_text_lines(
     ).strip().lower()
 
     cleaned_lines: list[str] = []
+    seen: set[str] = set()
+    total_chars = 0
     for raw in lines:
         line = _TASKBAR_NOISE_RE.sub("", raw).strip()
         line = " ".join(line.split())
-        if not line or len(line) <= 1:
+        if not line or _is_body_noise_line(line):
             continue
         lower = line.lower()
         if is_browser:
@@ -216,8 +270,16 @@ def clean_ui_text_lines(
                 continue
             if clean_title and lower == clean_title and len(cleaned_lines) > 0:
                 continue
+        if is_ide and lower in _VSCODE_MENU_NOISE:
+            continue
+        if lower in seen:
+            continue
+        if total_chars + len(line) + 1 > max_chars:
+            break
+        seen.add(lower)
         cleaned_lines.append(line)
-    return "\n".join(dict.fromkeys(cleaned_lines))
+        total_chars += len(line) + 1
+    return "\n".join(cleaned_lines)
 
 
 def normalize_source_metadata(
@@ -272,23 +334,38 @@ def normalize_source_metadata(
 class WindowsUIAProvider:
     """Windows UI Automation extractor with safe fallback when unavailable."""
 
-    def __init__(self, max_controls: int = 80) -> None:
+    def __init__(
+        self,
+        max_controls: int = 80,
+        source_resolver: SourceResolver | None = None,
+    ) -> None:
         self.max_controls = max_controls
+        self.source_resolver = source_resolver if source_resolver is not None else SourceResolver()
 
     def inspect_foreground(self) -> UIAContext:
         fg_hwnd = self._get_foreground_hwnd()
+        fg_pid = self._resolve_pid_from_hwnd(fg_hwnd) if fg_hwnd else None
         win32_title = self._get_window_title_win32(fg_hwnd) if fg_hwnd else ""
-        win32_app = self._resolve_process_name(hwnd=fg_hwnd) if fg_hwnd else "unknown"
+        win32_app = self._resolve_process_name(fg_pid, hwnd=fg_hwnd) if fg_hwnd else "unknown"
 
         try:
             import uiautomation as auto  # type: ignore[import-not-found]
         except Exception:
-            source_uri, source_locator = normalize_source_metadata(win32_title)
+            resolved = self.source_resolver.resolve(
+                app_name=win32_app,
+                window_title=win32_title,
+                hwnd=fg_hwnd,
+                pid=fg_pid,
+            )
+            source_uri, source_locator = normalize_source_metadata(
+                win32_title, raw_uri=resolved.source_uri
+            )
             return UIAContext(
                 app_name=win32_app,
                 window_title=win32_title,
-                source_uri=source_uri,
-                source_locator=source_locator,
+                source_uri=source_uri or resolved.source_uri,
+                source_locator=resolved.source_locator or source_locator,
+                resolver_layer=resolved.layer,
                 ui_text="",
             )
 
@@ -302,19 +379,24 @@ class WindowsUIAProvider:
             if win is None:
                 win = auto.GetForegroundControl()
             if win is None:
-                source_uri, source_locator = normalize_source_metadata(win32_title)
+                resolved = self.source_resolver.resolve(
+                    app_name=win32_app,
+                    window_title=win32_title,
+                    hwnd=fg_hwnd,
+                    pid=fg_pid,
+                )
                 return UIAContext(
                     app_name=win32_app,
                     window_title=win32_title,
-                    source_uri=source_uri,
-                    source_locator=source_locator,
-                    url_layer="layer3_text" if source_uri else "none",
+                    source_uri=resolved.source_uri,
+                    source_locator=resolved.source_locator,
+                    resolver_layer=resolved.layer,
                     ui_text="",
                 )
 
             window_title = win.Name or win32_title
             uia_hwnd = getattr(win, "NativeWindowHandle", None) or fg_hwnd
-            uia_pid = getattr(win, "ProcessId", None)
+            uia_pid = getattr(win, "ProcessId", None) or fg_pid
             app_name = self._resolve_process_name(uia_pid, hwnd=uia_hwnd)
             if app_name == "unknown" and win32_app != "unknown":
                 app_name = win32_app
@@ -326,53 +408,62 @@ class WindowsUIAProvider:
                 else None
             )
 
-            is_browser = app_name.strip().lower() in _BROWSER_APPS or any(
+            app_lower = app_name.strip().lower()
+            is_browser = app_lower in _BROWSER_APPS or any(
                 kw in window_title.lower()
                 for kw in ("google chrome", "microsoft edge", "brave", "firefox", "opera")
             )
+            is_ide = app_lower in _IDE_APPS
 
             raw_uri: str | None = None
             url_layer = "none"
+            open_tabs: list[str] = []
+            document_bounds: tuple[int, int, int, int] | None = None
+
             if is_browser:
                 raw_uri, url_layer = self._extract_browser_url_layers_1_2(win, auto)
-
-            doc_texts: list[str] = []
-            other_texts: list[str] = []
-            visited = 0
-            for ctrl, _depth in auto.WalkTree(
-                win,
-                getChildren=lambda c: c.GetChildren(),
-                includeTop=False,
-                maxDepth=10 if is_browser else 6,
-            ):
-                visited += 1
-                if visited > (max(self.max_controls, 140) if is_browser else self.max_controls):
-                    break
-                ctrl_type = getattr(ctrl, "ControlTypeName", "") or ""
-                if is_browser and ctrl_type in {"TabControl", "TabItemControl", "TitleBarControl", "MenuBarControl"}:
-                    continue
-
-                if raw_uri is None and self._is_address_bar_control(ctrl):
-                    val = self._read_value_pattern(ctrl)
-                    norm_val = normalize_browser_url(val)
-                    if norm_val:
-                        raw_uri = norm_val
-                        url_layer = "layer2_omnibox"
-
-                name = (getattr(ctrl, "Name", "") or "").strip()
-                if name and len(name) > 1:
-                    if is_browser and ctrl_type == "ButtonControl":
+                ui_text, open_tabs, document_bounds = self.extract_browser_uia_parts(
+                    win,
+                    auto,
+                    active_title=window_title,
+                    max_chars=5500,
+                )
+            else:
+                doc_texts: list[str] = []
+                other_texts: list[str] = []
+                visited = 0
+                for ctrl, _depth in auto.WalkTree(
+                    win,
+                    getChildren=lambda c: c.GetChildren(),
+                    includeTop=False,
+                    maxDepth=8 if is_ide else 6,
+                ):
+                    visited += 1
+                    if visited > (max(self.max_controls, 140) if is_ide else self.max_controls):
+                        break
+                    ctrl_type = getattr(ctrl, "ControlTypeName", "") or ""
+                    if is_ide and ctrl_type == "MenuBarControl":
                         continue
-                    if ctrl_type in {"DocumentControl", "TextControl", "GroupControl", "EditControl"}:
-                        doc_texts.append(name)
-                    else:
-                        other_texts.append(name)
+                    if raw_uri is None and self._is_address_bar_control(ctrl):
+                        val = self._read_value_pattern(ctrl)
+                        norm_val = normalize_browser_url(val)
+                        if norm_val:
+                            raw_uri = norm_val
+                            url_layer = "layer2_omnibox"
 
-            ui_text = clean_ui_text_lines(
-                doc_texts + other_texts,
-                is_browser=is_browser,
-                window_title=window_title,
-            )
+                    name = (getattr(ctrl, "Name", "") or "").strip()
+                    if name and len(name) > 1:
+                        if ctrl_type in {"DocumentControl", "TextControl", "GroupControl", "EditControl"}:
+                            doc_texts.append(name)
+                        else:
+                            other_texts.append(name)
+
+                ui_text = clean_ui_text_lines(
+                    doc_texts + other_texts,
+                    is_browser=False,
+                    is_ide=is_ide,
+                    window_title=window_title,
+                )
 
             if raw_uri is None and is_browser:
                 fallback_url = extract_url_from_text_fallback(f"{ui_text}\n{window_title}")
@@ -380,29 +471,59 @@ class WindowsUIAProvider:
                     raw_uri = fallback_url
                     url_layer = "layer3_text"
 
-            source_uri, source_locator = normalize_source_metadata(
+            norm_browser_uri, norm_locator = normalize_source_metadata(
                 window_title, raw_uri=raw_uri, ui_text=ui_text
             )
-            if source_uri and url_layer == "none":
+            if norm_browser_uri and url_layer == "none":
                 url_layer = "layer3_text"
+
+            resolved = self.source_resolver.resolve(
+                app_name=app_name,
+                window_title=window_title,
+                extracted_text=ui_text,
+                hwnd=uia_hwnd,
+                pid=uia_pid,
+                uia_control=win,
+                browser_source_uri=norm_browser_uri,
+            )
+            final_uri = resolved.source_uri or norm_browser_uri
+            final_locator = (
+                resolved.source_locator
+                or norm_locator
+                or extract_source_locator(final_uri, window_title, ui_text)
+            )
+            resolver_layer = resolved.layer if resolved.layer != "none" else url_layer
 
             return UIAContext(
                 app_name=app_name,
                 window_title=window_title,
-                source_uri=source_uri,
-                source_locator=source_locator,
+                source_uri=final_uri,
+                source_locator=final_locator,
                 url_layer=url_layer,
+                resolver_layer=resolver_layer,
                 ui_text=ui_text,
+                open_tabs=open_tabs,
                 window_bounds=bounds,
+                document_bounds=document_bounds,
             )
         except Exception:
-            source_uri, source_locator = normalize_source_metadata(win32_title)
+            resolved = self.source_resolver.resolve(
+                app_name=win32_app,
+                window_title=win32_title,
+                hwnd=fg_hwnd,
+                pid=fg_pid,
+            )
+            source_uri, source_locator = normalize_source_metadata(
+                win32_title, raw_uri=resolved.source_uri
+            )
+            final_uri = resolved.source_uri or source_uri
             return UIAContext(
                 app_name=win32_app,
                 window_title=win32_title,
-                source_uri=source_uri,
-                source_locator=source_locator,
-                url_layer="layer3_text" if source_uri else "none",
+                source_uri=final_uri,
+                source_locator=resolved.source_locator or source_locator,
+                url_layer="layer3_text" if final_uri and win32_app.lower() in _BROWSER_APPS else "none",
+                resolver_layer=resolved.layer,
                 ui_text="",
             )
 
@@ -434,6 +555,119 @@ class WindowsUIAProvider:
         ):
             return True
         return ctrl_type == "EditControl"
+
+    @classmethod
+    def extract_browser_uia_parts(
+        cls,
+        win: object,
+        auto_mod: object,
+        *,
+        active_title: str = "",
+        max_chars: int = 5500,
+    ) -> tuple[str, list[str], tuple[int, int, int, int] | None]:
+        """Separate browser DocumentControl body text from open TabItemControl titles."""
+        doc_ctrl = None
+        document_bounds: tuple[int, int, int, int] | None = None
+        try:
+            candidate = win.DocumentControl(searchDepth=12)  # type: ignore[attr-defined]
+            if candidate is not None and candidate.Exists(0.1, 0.02):
+                doc_ctrl = candidate
+        except Exception:
+            doc_ctrl = None
+
+        if doc_ctrl is None:
+            try:
+                visited = 0
+                for ctrl, _depth in auto_mod.WalkTree(  # type: ignore[attr-defined]
+                    win,
+                    getChildren=lambda c: c.GetChildren(),
+                    includeTop=False,
+                    maxDepth=12,
+                ):
+                    visited += 1
+                    if visited > 140:
+                        break
+                    if getattr(ctrl, "ControlTypeName", "") == "DocumentControl":
+                        doc_ctrl = ctrl
+                        break
+            except Exception:
+                doc_ctrl = None
+
+        body_lines: list[str] = []
+        if doc_ctrl is not None:
+            try:
+                d_rect = getattr(doc_ctrl, "BoundingRectangle", None)
+                if d_rect is not None:
+                    document_bounds = (
+                        int(d_rect.left),
+                        int(d_rect.top),
+                        int(d_rect.right),
+                        int(d_rect.bottom),
+                    )
+            except Exception:
+                pass
+
+            try:
+                visited = 0
+                for ctrl, _depth in auto_mod.WalkTree(  # type: ignore[attr-defined]
+                    doc_ctrl,
+                    getChildren=lambda c: c.GetChildren(),
+                    includeTop=False,
+                    maxDepth=14,
+                ):
+                    visited += 1
+                    if visited > 320:
+                        break
+                    ctrl_type = getattr(ctrl, "ControlTypeName", "") or ""
+                    if ctrl_type in {
+                        "TabControl",
+                        "TabItemControl",
+                        "ToolBarControl",
+                        "TitleBarControl",
+                        "MenuBarControl",
+                    }:
+                        continue
+                    name = (getattr(ctrl, "Name", "") or "").strip()
+                    if name and not _is_body_noise_line(name):
+                        body_lines.append(name)
+            except Exception:
+                pass
+
+        # Collect secondary open tab titles cleanly from the browser tab strip
+        active_clean = _clean_tab_title(active_title).lower()
+        open_tabs: list[str] = []
+        seen_tabs: set[str] = set()
+        try:
+            visited = 0
+            for ctrl, _depth in auto_mod.WalkTree(  # type: ignore[attr-defined]
+                win,
+                getChildren=lambda c: c.GetChildren(),
+                includeTop=False,
+                maxDepth=10,
+            ):
+                visited += 1
+                if visited > 180:
+                    break
+                if getattr(ctrl, "ControlTypeName", "") == "TabItemControl":
+                    tab_clean = _clean_tab_title(getattr(ctrl, "Name", "") or "")
+                    if not tab_clean:
+                        continue
+                    tab_lower = tab_clean.lower()
+                    if active_clean and tab_lower == active_clean:
+                        continue
+                    if tab_lower not in seen_tabs:
+                        seen_tabs.add(tab_lower)
+                        open_tabs.append(tab_clean)
+        except Exception:
+            pass
+
+        ui_text = clean_ui_text_lines(
+            body_lines,
+            is_browser=True,
+            window_title=active_title,
+            max_chars=max_chars,
+        )
+        return ui_text, open_tabs, document_bounds
 
     @classmethod
     def _extract_layer1_document_url(cls, win: object, auto_mod: object | None = None) -> str | None:

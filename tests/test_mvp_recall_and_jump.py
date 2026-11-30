@@ -671,3 +671,27 @@ def test_desktop_program_manager_filtered_and_spotlight_layout_modes(tmp_path) -
     assert clean_display_title("Roadster Shirt - Google Chrome") == "Roadster Shirt"
     ref_dt = datetime(2026, 11, 30, 18, 30, 0)
     assert "Today" in format_card_time(int(ref_dt.timestamp() * 1000), now_dt=ref_dt)
+
+    from ghosttrace.ui.hotkey_bar import (
+        clamp_inspector_title,
+        format_inspector_topic,
+        middle_truncate_link,
+    )
+
+    long_title = "Buy Roadster Men Navy Blue Pure Cotton Lounge T-shirt Online at Best Price in India - Special Offer"
+    clamped = clamp_inspector_title(long_title, max_chars=70)
+    assert len(clamped) <= 70
+    assert clamped.endswith("...")
+
+    # Duplicate topic is hidden; distinct topic is shown
+    assert format_inspector_topic("Roadster Shirt - Google Chrome", "Roadster Shirt") is None
+    assert format_inspector_topic("Shopping Shirts | Winter Sale", "Roadster Shirt") == (
+        "Topic: Shopping Shirts | Winter Sale"
+    )
+
+    long_url = "https://www.myntra.com/lounge-tshirts/roadster/roadster-men-navy-blue-pure-cotton/37570159/buy"
+    trunc = middle_truncate_link(long_url, max_len=48)
+    assert trunc.startswith("↗ myntra.com/")
+    assert "..." in trunc
+    assert trunc.endswith("37570159/buy")
+    assert len(trunc) <= 50

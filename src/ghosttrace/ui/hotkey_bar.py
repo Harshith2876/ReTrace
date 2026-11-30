@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import re
 import signal
 import sys
@@ -15,7 +16,12 @@ from pydantic import BaseModel
 
 from ghosttrace.config import RecallConfig, load_config
 from ghosttrace.recall.hybrid_search import HybridSearcher, SearchHit, clean_snippet
-from ghosttrace.recall.source_jump import JumpAction, execute_jump, resolve_jump_target
+from ghosttrace.recall.source_jump import (
+    JumpAction,
+    execute_jump,
+    resolve_jump_target,
+    reveal_in_explorer,
+)
 from ghosttrace.schemas import CaptureRecord
 
 # Win32 RegisterHotKey constants
@@ -207,6 +213,75 @@ def clean_display_title(window_title: str, fallback_app: str = "") -> str:
     return cleaned or friendly_app_name(fallback_app)
 
 
+def clamp_inspector_title(title: str, max_chars: int = 105) -> str:
+    """Clamp Inspector title to at most ~2 readable lines with ellipsis."""
+    collapsed = " ".join((title or "").split()).strip()
+    if len(collapsed) <= max_chars:
+        return collapsed
+    cutoff = collapsed.rfind(" ", 0, max_chars - 3)
+    if cutoff <= 0:
+        cutoff = max_chars - 3
+    return collapsed[:cutoff].rstrip(" ,;:-|") + "..."
+
+
+def format_inspector_topic(
+    session_topic: str | None,
+    window_title: str,
+    max_chars: int = 72,
+) -> str | None:
+    """Return compact ``'Topic: ...'`` only if distinct from ``window_title``; else ``None``."""
+    topic_clean = clean_display_title(session_topic or "") if session_topic else ""
+    topic_clean = " ".join(topic_clean.split()).strip()
+    if not topic_clean:
+        return None
+    title_clean = " ".join(clean_display_title(window_title).split()).strip()
+    if topic_clean.lower() == title_clean.lower() or topic_clean.lower() in title_clean.lower():
+        return None
+    if len(topic_clean) > max_chars:
+        cutoff = topic_clean.rfind(" ", 0, max_chars - 3)
+        if cutoff <= 0:
+            cutoff = max_chars - 3
+        topic_clean = topic_clean[:cutoff].rstrip(" ,;:-|") + "..."
+    return f"Topic: {topic_clean}"
+
+
+def _format_display_target(raw: str) -> str:
+    """Normalize web URLs and local file paths into clean forward-slash display strings."""
+    cleaned = (raw or "").strip()
+    if cleaned.lower().startswith("file:///"):
+        cleaned = cleaned[8:]
+    elif cleaned.lower().startswith("file://"):
+        cleaned = cleaned[7:]
+    for prefix in ("https://www.", "http://www.", "https://", "http://"):
+        if cleaned.lower().startswith(prefix):
+            return cleaned[len(prefix) :]
+    norm = cleaned.replace("\\", "/")
+    try:
+        from pathlib import Path
+
+        home_prefix = str(Path.home()).replace("\\", "/").rstrip("/") + "/"
+        if norm.lower().startswith(home_prefix.lower()):
+            rel = norm[len(home_prefix) :]
+            if rel:
+                return rel
+    except Exception:
+        pass
+    return norm
+
+
+def middle_truncate_link(target: str, max_len: int = 56) -> str:
+    """Format a clickable source link on 1 compact line with middle truncation."""
+    raw = (target or "").strip()
+    if not raw:
+        return "No link available"
+    display = _format_display_target(raw)
+    if len(display) <= max_len:
+        return f"↗ {display}"
+    keep_head = max(14, int((max_len - 3) * 0.54))
+    keep_tail = max(10, (max_len - 3) - keep_head)
+    return f"↗ {display[:keep_head].rstrip('/')}...{display[-keep_tail:].lstrip('/')}"
+
+
 def shorten_source_link(
     jump_action: JumpAction,
     source_uri: str | None = None,
@@ -230,10 +305,7 @@ def shorten_source_link(
             display = display[: max_len - 3].rstrip("/") + "..."
         return f"↗ {display}"
 
-    display_file = target
-    if len(display_file) > max_len:
-        display_file = "..." + display_file[-(max_len - 3) :]
-    return f"↗ {display_file}"
+    return middle_truncate_link(target, max_len=max_len)
 
 
 class SpotlightEntry(BaseModel):
@@ -255,6 +327,7 @@ class SpotlightEntry(BaseModel):
     short_link: str = ""
     source_uri: str | None = None
     full_text: str = ""
+    open_tabs: list[str] = []
     match_quality: str = "exact"
 
     def format_lines(self) -> tuple[str, str]:
@@ -279,17 +352,35 @@ def _strip_app_header_from_text(text: str, app_name: str, window_title: str) -> 
     return "\n".join(lines).strip()
 
 
+def _extract_open_tabs_from_json(structured_json: str | None) -> list[str]:
+    if not structured_json:
+        return []
+    try:
+        parsed = json.loads(structured_json)
+        tabs = parsed.get("open_tabs") if isinstance(parsed, dict) else None
+        if isinstance(tabs, list):
+            return [str(t).strip() for t in tabs if str(t).strip()]
+    except Exception:
+        pass
+    return []
+
+
 def format_hit_to_entry(hit: SearchHit, *, full_text: str | None = None) -> SpotlightEntry:
     """Convert a ``SearchHit`` into a ``SpotlightEntry`` with resolved ``JumpAction``."""
     cap = hit.capture
+    primary_chunks = [
+        mc for mc in hit.matched_chunks if mc.chunk_type not in ("open_tabs", "topic")
+    ]
     raw_snippet = hit.snippet or (
-        hit.matched_chunks[0].content_text if hit.matched_chunks else cap.window_title
+        primary_chunks[0].content_text
+        if primary_chunks
+        else (hit.matched_chunks[0].content_text if hit.matched_chunks else cap.window_title)
     )
     cleaned_body_snippet = _strip_app_header_from_text(
         raw_snippet, cap.app_name, cap.window_title
     )
     snippet = clean_snippet(cleaned_body_snippet or raw_snippet, max_chars=200)
-    jump = resolve_jump_target(cap.source_uri, cap.source_locator)
+    jump = resolve_jump_target(cap.source_uri, cap.source_locator, app_name=cap.app_name)
 
     prev_summary = (
         f"{friendly_app_name(hit.prev_capture.app_name)} — "
@@ -316,13 +407,14 @@ def format_hit_to_entry(hit: SearchHit, *, full_text: str | None = None) -> Spot
     if not resolved_full_text:
         resolved_full_text = "\n\n".join(
             _strip_app_header_from_text(mc.content_text, cap.app_name, cap.window_title)
-            for mc in hit.matched_chunks
+            for mc in primary_chunks
             if mc.content_text.strip()
         ).strip()
     if not resolved_full_text:
         resolved_full_text = cap.window_title
 
     display_title = clean_display_title(cap.window_title, cap.app_name)
+    open_tabs = _extract_open_tabs_from_json(cap.structured_json)
 
     return SpotlightEntry(
         capture_id=cap.capture_id,
@@ -341,6 +433,7 @@ def format_hit_to_entry(hit: SearchHit, *, full_text: str | None = None) -> Spot
         short_link=shorten_source_link(jump, cap.source_uri),
         source_uri=cap.source_uri,
         full_text=resolved_full_text,
+        open_tabs=open_tabs,
         match_quality=hit.match_quality,
     )
 
@@ -367,7 +460,7 @@ class SpotlightController:
                 """
                 SELECT content_text
                 FROM chunks
-                WHERE capture_id = ? AND chunk_type != 'topic'
+                WHERE capture_id = ? AND chunk_type NOT IN ('topic', 'open_tabs')
                 ORDER BY chunk_index ASC
                 """,
                 (capture_id,),
@@ -440,6 +533,8 @@ class SpotlightController:
                 SELECT *
                 FROM captures
                 WHERE is_deleted = 0
+                AND LOWER(TRIM(window_title)) NOT IN ('program manager', 'task switching')
+                AND NOT (LOWER(TRIM(app_name)) = 'explorer.exe' AND TRIM(window_title) = '')
                 {app_clause}
                 ORDER BY captured_at_ms DESC, rowid DESC
                 LIMIT ?
@@ -496,7 +591,10 @@ class SpotlightController:
                 """
                 SELECT LOWER(app_name) AS app_key, MIN(app_name) AS app_name, COUNT(*) AS cnt
                 FROM captures
-                WHERE is_deleted = 0 AND TRIM(app_name) != ''
+                WHERE is_deleted = 0
+                AND TRIM(app_name) != ''
+                AND LOWER(TRIM(window_title)) NOT IN ('program manager', 'task switching')
+                AND NOT (LOWER(TRIM(app_name)) = 'explorer.exe' AND TRIM(window_title) = '')
                 GROUP BY app_key
                 ORDER BY cnt DESC, MAX(captured_at_ms) DESC
                 LIMIT ?
@@ -515,7 +613,12 @@ class SpotlightController:
         """Return the number of active (non-deleted) captures in SQLite."""
         try:
             row = self.searcher.conn.execute(
-                "SELECT COUNT(*) FROM captures WHERE is_deleted = 0"
+                """
+                SELECT COUNT(*) FROM captures
+                WHERE is_deleted = 0
+                AND LOWER(TRIM(window_title)) NOT IN ('program manager', 'task switching')
+                AND NOT (LOWER(TRIM(app_name)) = 'explorer.exe' AND TRIM(window_title) = '')
+                """
             ).fetchone()
             return int(row[0]) if row is not None else 0
         except Exception:
@@ -752,6 +855,8 @@ class SpotlightPopupApp:
             bg=_BG_ELEVATED,
             fg=_TEXT_PRIMARY,
             insertbackground=_TEXT_PRIMARY,
+            selectbackground="#27272A",
+            selectforeground=_TEXT_PRIMARY,
             relief="flat",
             font=("Segoe UI", 12),
         )
@@ -793,12 +898,24 @@ class SpotlightPopupApp:
 
         tk.Frame(outer, bg=_BORDER_DEFAULT, height=1).pack(fill="x")
 
-        # Responsive Body (stacked in Drawer mode, 2-column split in Fullscreen mode)
+        # Responsive Draggable Split Body (vertical in Drawer mode, horizontal in Fullscreen)
         self.body = tk.Frame(outer, bg=_BG_ROOT, padx=12, pady=10)
         self.body.pack(fill="both", expand=True)
 
+        self.paned = tk.PanedWindow(
+            self.body,
+            orient="vertical",
+            bg=_BORDER_DEFAULT,
+            sashwidth=4,
+            sashrelief="flat",
+            bd=0,
+            relief="flat",
+            opaqueresize=True,
+        )
+        self.paned.pack(fill="both", expand=True)
+
         # Cards Container
-        self.left_pane = tk.Frame(self.body, bg=_BG_ROOT)
+        self.left_pane = tk.Frame(self.paned, bg=_BG_ROOT)
         self.left_pane.grid_rowconfigure(0, weight=1)
         self.left_pane.grid_columnconfigure(0, weight=1)
 
@@ -829,20 +946,21 @@ class SpotlightPopupApp:
         self.cards_canvas.bind("<Configure>", self._on_cards_canvas_configure)
         self.cards_canvas.bind("<MouseWheel>", self._on_mousewheel)
 
-        # Memory Inspector Container
+        # Memory Inspector Container (header top, action buttons bottom, scrollable text flexes)
         self.right_pane = tk.Frame(
-            self.body,
+            self.paned,
             bg=_BG_SURFACE,
             highlightbackground=_BORDER_DEFAULT,
             highlightthickness=1,
             padx=14,
-            pady=12,
+            pady=10,
         )
-        self.right_pane.grid_rowconfigure(4, weight=1)
-        self.right_pane.grid_columnconfigure(0, weight=1)
+
+        self.inspector_header = tk.Frame(self.right_pane, bg=_BG_SURFACE)
+        self.inspector_header.pack(side="top", fill="x")
 
         self.detail_title_lbl = tk.Label(
-            self.right_pane,
+            self.inspector_header,
             text="Select a memory",
             bg=_BG_SURFACE,
             fg=_TEXT_PRIMARY,
@@ -851,47 +969,102 @@ class SpotlightPopupApp:
             justify="left",
             wraplength=360,
         )
-        self.detail_title_lbl.grid(row=0, column=0, sticky="ew")
+        self.detail_title_lbl.pack(fill="x")
 
         self.detail_meta_lbl = tk.Label(
-            self.right_pane,
+            self.inspector_header,
             text="",
             bg=_BG_SURFACE,
             fg=_TEXT_MUTED,
             font=("Segoe UI", 8),
             anchor="w",
             justify="left",
-            wraplength=360,
         )
-        self.detail_meta_lbl.grid(row=1, column=0, sticky="ew", pady=(3, 4))
+        self.detail_meta_lbl.pack(fill="x", pady=(2, 2))
 
         self.detail_topic_lbl = tk.Label(
-            self.right_pane,
+            self.inspector_header,
             text="",
             bg=_BG_SURFACE,
             fg=_TEXT_SECONDARY,
             font=("Segoe UI", 8, "italic"),
             anchor="w",
             justify="left",
-            wraplength=360,
         )
-        self.detail_topic_lbl.grid(row=2, column=0, sticky="ew", pady=(0, 4))
+        # Packed dynamically only when topic adds distinct info
 
         self.detail_link_lbl = tk.Label(
-            self.right_pane,
+            self.inspector_header,
             text="",
             bg=_BG_SURFACE,
             fg=_LINK_TEXT,
             font=("Segoe UI", 9, "underline"),
             anchor="w",
             justify="left",
-            wraplength=360,
             cursor="hand2",
         )
-        self.detail_link_lbl.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        self.detail_link_lbl.pack(fill="x", pady=(2, 6))
         self.detail_link_lbl.bind("<Button-1>", lambda _e: self._on_activate())
         self.detail_link_lbl.bind("<Enter>", lambda _e: self.detail_link_lbl.configure(fg=_LINK_HOVER))
         self.detail_link_lbl.bind("<Leave>", lambda _e: self.detail_link_lbl.configure(fg=_LINK_TEXT))
+
+        # Pack action buttons at bottom BEFORE expanding text container so buttons never clip
+        self.action_row = tk.Frame(self.right_pane, bg=_BG_SURFACE)
+        self.action_row.pack(side="bottom", fill="x", pady=(8, 0))
+
+        self.open_btn = tk.Button(
+            self.action_row,
+            text="Open Source (Enter)",
+            command=self._on_activate,
+            bg=_BTN_PRIMARY,
+            fg=_BTN_PRIMARY_FG,
+            activebackground=_BTN_PRIMARY_HOVER,
+            activeforeground=_BTN_PRIMARY_FG,
+            relief="flat",
+            font=("Segoe UI", 9, "bold"),
+            padx=12,
+            pady=6,
+            cursor="hand2",
+            state="disabled",
+        )
+        self.open_btn.pack(side="left")
+
+        self.copy_btn = tk.Button(
+            self.action_row,
+            text="Copy Link",
+            command=self._copy_selected_link,
+            bg=_BTN_SECONDARY_BG,
+            fg=_PILL_TEXT,
+            activebackground=_BTN_SECONDARY_HOVER,
+            activeforeground=_TEXT_PRIMARY,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            relief="flat",
+            font=("Segoe UI", 9),
+            padx=10,
+            pady=6,
+            cursor="hand2",
+            state="disabled",
+        )
+        self.copy_btn.pack(side="left", padx=(8, 0))
+
+        self.reveal_btn = tk.Button(
+            self.action_row,
+            text="Reveal",
+            command=self._reveal_selected_file,
+            bg=_BTN_SECONDARY_BG,
+            fg=_PILL_TEXT,
+            activebackground=_BTN_SECONDARY_HOVER,
+            activeforeground=_TEXT_PRIMARY,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            relief="flat",
+            font=("Segoe UI", 9),
+            padx=10,
+            pady=6,
+            cursor="hand2",
+        )
+        # Packed dynamically only when selected memory has a local file:/// URI
 
         text_frame = tk.Frame(
             self.right_pane,
@@ -899,15 +1072,20 @@ class SpotlightPopupApp:
             highlightbackground=_BORDER_DEFAULT,
             highlightthickness=1,
         )
-        text_frame.grid(row=4, column=0, sticky="nsew")
+        text_frame.pack(side="top", fill="both", expand=True)
         text_frame.grid_rowconfigure(0, weight=1)
         text_frame.grid_columnconfigure(0, weight=1)
 
+        # height=1 allows tk.Text to flex cleanly without pushing bottom buttons off-screen
         self.detail_text = tk.Text(
             text_frame,
+            height=1,
             wrap="word",
             bg=_BG_ELEVATED,
             fg=_TEXT_SECONDARY,
+            selectbackground="#27272A",
+            selectforeground=_TEXT_PRIMARY,
+            inactiveselectbackground="#27272A",
             relief="flat",
             borderwidth=0,
             padx=10,
@@ -925,45 +1103,6 @@ class SpotlightPopupApp:
         )
         detail_scroll.grid(row=0, column=1, sticky="ns")
         self.detail_text.configure(yscrollcommand=detail_scroll.set)
-
-        action_row = tk.Frame(self.right_pane, bg=_BG_SURFACE)
-        action_row.grid(row=5, column=0, sticky="ew", pady=(10, 0))
-
-        self.open_btn = tk.Button(
-            action_row,
-            text="Open Source (Enter)",
-            command=self._on_activate,
-            bg=_BTN_PRIMARY,
-            fg=_BTN_PRIMARY_FG,
-            activebackground=_BTN_PRIMARY_HOVER,
-            activeforeground=_BTN_PRIMARY_FG,
-            relief="flat",
-            font=("Segoe UI", 9, "bold"),
-            padx=12,
-            pady=6,
-            cursor="hand2",
-            state="disabled",
-        )
-        self.open_btn.pack(side="left")
-
-        self.copy_btn = tk.Button(
-            action_row,
-            text="Copy Link",
-            command=self._copy_selected_link,
-            bg=_BTN_SECONDARY_BG,
-            fg=_PILL_TEXT,
-            activebackground=_BTN_SECONDARY_HOVER,
-            activeforeground=_TEXT_PRIMARY,
-            highlightbackground=_BORDER_DEFAULT,
-            highlightthickness=1,
-            relief="flat",
-            font=("Segoe UI", 9),
-            padx=10,
-            pady=6,
-            cursor="hand2",
-            state="disabled",
-        )
-        self.copy_btn.pack(side="left", padx=(8, 0))
 
         # Bottom Status Bar
         self.status_lbl = tk.Label(
@@ -1016,38 +1155,48 @@ class SpotlightPopupApp:
         )
         self.root.geometry(f"{width}x{height}+{pos_x}+{pos_y}")
 
-        self.left_pane.grid_forget()
-        self.right_pane.grid_forget()
+        for pane_child in self.paned.panes():
+            self.paned.forget(pane_child)
 
         if self.layout_mode == "fullscreen":
             self.mode_btn.configure(text="Dock Side Panel")
-            self.body.grid_rowconfigure(0, weight=1)
-            self.body.grid_rowconfigure(1, weight=0)
-            self.body.grid_columnconfigure(0, weight=45, uniform="fs_col")
-            self.body.grid_columnconfigure(1, weight=55, uniform="fs_col")
-            self.left_pane.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
-            self.right_pane.grid(row=0, column=1, sticky="nsew")
+            self.paned.configure(orient="horizontal")
+            self.paned.add(self.left_pane, minsize=280, stretch="always")
+            self.paned.add(self.right_pane, minsize=380, stretch="always")
             detail_wrap = max(360, int(width * 0.50))
         else:
             self.mode_btn.configure(text="Expand Fullscreen")
-            self.body.grid_columnconfigure(0, weight=1, uniform="")
-            self.body.grid_columnconfigure(1, weight=0, uniform="")
-            self.body.grid_rowconfigure(0, weight=54, uniform="dr_row")
-            self.body.grid_rowconfigure(1, weight=46, uniform="dr_row")
-            self.left_pane.grid(row=0, column=0, sticky="nsew", pady=(0, 10))
-            self.right_pane.grid(row=1, column=0, sticky="nsew")
+            self.paned.configure(orient="vertical")
+            self.paned.add(self.left_pane, minsize=130, stretch="always")
+            self.paned.add(self.right_pane, minsize=250, stretch="always")
             detail_wrap = max(280, width - 68)
 
         self.detail_title_lbl.configure(wraplength=detail_wrap)
-        self.detail_meta_lbl.configure(wraplength=detail_wrap)
-        self.detail_topic_lbl.configure(wraplength=detail_wrap)
-        self.detail_link_lbl.configure(wraplength=detail_wrap)
+        self.root.after_idle(self._position_paned_sash)
 
         if self.entries:
             current = self._selected_idx if self._selected_idx is not None else 0
             self._render_cards(self.query_var.get())
             if 0 <= current < len(self.entries):
                 self._select_index(current)
+
+    def _position_paned_sash(self) -> None:
+        """Position PanedWindow sash cleanly (Inspector >=52% in drawer; higher on 1-2 hits)."""
+        try:
+            self.root.update_idletasks()
+            if self.layout_mode == "fullscreen":
+                paned_w = self.paned.winfo_width()
+                if paned_w > 200:
+                    self.paned.sash_place(0, int(paned_w * 0.45), 0)
+            else:
+                paned_h = self.paned.winfo_height()
+                if paned_h > 200:
+                    # Give Inspector >= 52% by default; ~65% when only 1-2 cards are shown
+                    top_ratio = 0.35 if 1 <= len(self.entries) <= 2 else 0.46
+                    top_h = max(130, min(paned_h - 250, int(paned_h * top_ratio)))
+                    self.paned.sash_place(0, 0, top_h)
+        except Exception:
+            pass
 
     def toggle_layout_mode(self) -> None:
         """Toggle between Mode A (1/4-screen portrait drawer) and Mode B (fullscreen workspace)."""
@@ -1231,12 +1380,14 @@ class SpotlightPopupApp:
 
         self.detail_title_lbl.configure(text=heading)
         self.detail_meta_lbl.configure(text=self.controller.scope_label)
-        self.detail_topic_lbl.configure(text="")
+        self.detail_topic_lbl.pack_forget()
         self.detail_link_lbl.configure(text="")
         self._set_detail_text(body)
         self.open_btn.configure(state="disabled")
         self.copy_btn.configure(state="disabled")
+        self.reveal_btn.pack_forget()
         self.status_lbl.configure(text=status)
+        self.root.after_idle(self._position_paned_sash)
 
     def _render_cards(self, query: str) -> None:
         if not self.entries:
@@ -1347,6 +1498,7 @@ class SpotlightPopupApp:
 
         self.cards_canvas.yview_moveto(0.0)
         self._select_index(0)
+        self.root.after_idle(self._position_paned_sash)
 
     def _set_card_bg(self, widget: Any, bg: str) -> None:
         # Keep pill badges distinct when recoloring card containers
@@ -1393,33 +1545,93 @@ class SpotlightPopupApp:
         elif y_bot > vis_bot:
             self.cards_canvas.yview_moveto(min(1.0, (y_bot - view_h) / total_h))
 
-    def _set_detail_text(self, text: str) -> None:
+    def _set_detail_text(
+        self,
+        text: str,
+        *,
+        muted_suffix: str = "",
+        query: str = "",
+    ) -> None:
         self.detail_text.configure(state="normal")
+        self.detail_text.tag_configure("muted", foreground=_TEXT_MUTED)
+        self.detail_text.tag_configure(
+            "match",
+            background="#27272A",
+            foreground="#FFFFFF",
+            font=("Segoe UI", 9, "bold"),
+        )
         self.detail_text.delete("1.0", "end")
         self.detail_text.insert("1.0", text)
+        body_end = self.detail_text.index("end-1c")
+        if muted_suffix:
+            self.detail_text.insert("end", muted_suffix, ("muted",))
+
+        first_match: str | None = None
+        cleaned_query = (query or "").strip()
+        if cleaned_query:
+            tokens = [tok for tok in re.findall(r"[A-Za-z0-9_]+", cleaned_query) if len(tok) >= 2]
+            if not tokens:
+                tokens = re.findall(r"[A-Za-z0-9_]+", cleaned_query)
+            count_var = self.tk.IntVar(value=0)
+            for tok in dict.fromkeys(tokens):
+                start_pos = "1.0"
+                while True:
+                    pos = self.detail_text.search(
+                        tok,
+                        start_pos,
+                        stopindex=body_end,
+                        nocase=True,
+                        count=count_var,
+                    )
+                    if not pos:
+                        break
+                    length = max(1, count_var.get())
+                    end_pos = f"{pos}+{length}c"
+                    self.detail_text.tag_add("match", pos, end_pos)
+                    if first_match is None or self.detail_text.compare(pos, "<", first_match):
+                        first_match = pos
+                    start_pos = end_pos
+
         self.detail_text.configure(state="disabled")
+        if first_match is not None:
+            self.detail_text.see(first_match)
+        else:
+            self.detail_text.yview_moveto(0.0)
 
     def _update_details_panel(self, entry: SpotlightEntry) -> None:
-        self.detail_title_lbl.configure(text=entry.window_title)
+        self.detail_title_lbl.configure(text=clamp_inspector_title(entry.window_title))
         self.detail_meta_lbl.configure(
             text=f"{entry.friendly_app} ({entry.app_name})  •  {entry.timestamp_str}"
         )
-        if entry.session_topic_snap:
-            self.detail_topic_lbl.configure(text=f"Topic: {entry.session_topic_snap}")
+
+        topic_line = format_inspector_topic(entry.session_topic_snap, entry.window_title)
+        if topic_line:
+            self.detail_topic_lbl.configure(text=topic_line)
+            if not self.detail_topic_lbl.winfo_manager():
+                self.detail_topic_lbl.pack(
+                    fill="x",
+                    pady=(0, 2),
+                    before=self.detail_link_lbl,
+                )
         else:
-            self.detail_topic_lbl.configure(text="")
+            self.detail_topic_lbl.pack_forget()
 
         target = entry.jump_action.target or entry.source_uri
         has_link = entry.jump_action.kind != "none" and bool(target)
         if has_link and target:
             self.detail_link_lbl.configure(
-                text=f"↗ {target}",
+                text=middle_truncate_link(target),
                 fg=_LINK_TEXT,
                 font=("Segoe UI", 9, "underline"),
                 cursor="hand2",
             )
             self.open_btn.configure(state="normal")
             self.copy_btn.configure(state="normal")
+            if entry.jump_action.kind == "local_file":
+                if not self.reveal_btn.winfo_manager():
+                    self.reveal_btn.pack(side="left", padx=(8, 0))
+            else:
+                self.reveal_btn.pack_forget()
         else:
             self.detail_link_lbl.configure(
                 text="No link available",
@@ -1429,11 +1641,18 @@ class SpotlightPopupApp:
             )
             self.open_btn.configure(state="disabled")
             self.copy_btn.configure(state="disabled")
+            self.reveal_btn.pack_forget()
 
         body = entry.full_text or entry.snippet
         if entry.neighbor_hint:
             body = f"{body}\n\n── Temporal Context ──\n{entry.neighbor_hint}"
-        self._set_detail_text(body)
+
+        muted_suffix = ""
+        if entry.open_tabs:
+            tabs_bullets = "\n".join(f"• {tab}" for tab in entry.open_tabs)
+            muted_suffix = f"\n\n--- Open Tabs (Context) ---\n{tabs_bullets}"
+
+        self._set_detail_text(body, muted_suffix=muted_suffix, query=self.query_var.get())
         self.status_lbl.configure(
             text=f"{len(self.entries)} memory item(s)  •  {entry.jump_action.display_hint}  •  F11: Toggle View"
         )
@@ -1452,6 +1671,16 @@ class SpotlightPopupApp:
             self.status_lbl.configure(text="Copied link to clipboard!")
         except Exception:
             pass
+
+    def _reveal_selected_file(self) -> None:
+        if self._selected_idx is None or not (0 <= self._selected_idx < len(self.entries)):
+            return
+        entry = self.entries[self._selected_idx]
+        if entry.jump_action.kind != "local_file":
+            return
+        target = entry.source_uri or entry.jump_action.target
+        if reveal_in_explorer(target):
+            self.status_lbl.configure(text="Opened containing folder in Explorer.")
 
     def _on_move_down(self, _event: Any = None) -> str:
         if not self.entries:

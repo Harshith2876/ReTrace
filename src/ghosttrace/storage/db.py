@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS chunks (
     capture_id TEXT NOT NULL,
     session_id TEXT NOT NULL,
     chunk_type TEXT NOT NULL CHECK (
-        chunk_type IN ('visual_summary', 'ui_text', 'ocr_text', 'topic')
+        chunk_type IN ('visual_summary', 'ui_text', 'ocr_text', 'topic', 'open_tabs')
     ),
     chunk_index INTEGER NOT NULL DEFAULT 0,
     content_text TEXT NOT NULL,
@@ -102,10 +102,77 @@ def connect_db(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def _migrate_chunks_check_constraint(conn: sqlite3.Connection) -> None:
+    """Upgrade legacy ``chunks`` table CHECK constraint to allow ``'open_tabs'``."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chunks'"
+    ).fetchone()
+    if row is None or not row["sql"]:
+        return
+    if "'open_tabs'" in row["sql"]:
+        return
+
+    conn.execute("PRAGMA foreign_keys = OFF;")
+    try:
+        with conn:
+            conn.executescript(
+                """
+                DROP TRIGGER IF EXISTS chunks_ai;
+                DROP TRIGGER IF EXISTS chunks_ad;
+                DROP TRIGGER IF EXISTS chunks_au;
+                ALTER TABLE chunks RENAME TO chunks_legacy;
+                CREATE TABLE chunks (
+                    chunk_id TEXT PRIMARY KEY,
+                    capture_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    chunk_type TEXT NOT NULL CHECK (
+                        chunk_type IN ('visual_summary', 'ui_text', 'ocr_text', 'topic', 'open_tabs')
+                    ),
+                    chunk_index INTEGER NOT NULL DEFAULT 0,
+                    content_text TEXT NOT NULL,
+                    embedding BLOB,
+                    embedding_dim INTEGER,
+                    created_at_ms INTEGER NOT NULL,
+                    FOREIGN KEY (capture_id) REFERENCES captures(capture_id) ON DELETE CASCADE,
+                    FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+                );
+                INSERT INTO chunks (
+                    chunk_id, capture_id, session_id, chunk_type, chunk_index,
+                    content_text, embedding, embedding_dim, created_at_ms
+                )
+                SELECT
+                    chunk_id, capture_id, session_id, chunk_type, chunk_index,
+                    content_text, embedding, embedding_dim, created_at_ms
+                FROM chunks_legacy;
+                DROP TABLE chunks_legacy;
+                CREATE INDEX IF NOT EXISTS idx_chunks_capture_id ON chunks(capture_id);
+                CREATE INDEX IF NOT EXISTS idx_chunks_session_id ON chunks(session_id);
+                CREATE TRIGGER chunks_ai AFTER INSERT ON chunks BEGIN
+                    INSERT INTO chunks_fts(rowid, chunk_id, capture_id, chunk_type, content_text)
+                    VALUES (new.rowid, new.chunk_id, new.capture_id, new.chunk_type, new.content_text);
+                END;
+                CREATE TRIGGER chunks_ad AFTER DELETE ON chunks BEGIN
+                    INSERT INTO chunks_fts(chunks_fts, rowid, chunk_id, capture_id, chunk_type, content_text)
+                    VALUES ('delete', old.rowid, old.chunk_id, old.capture_id, old.chunk_type, old.content_text);
+                END;
+                CREATE TRIGGER chunks_au AFTER UPDATE ON chunks BEGIN
+                    INSERT INTO chunks_fts(chunks_fts, rowid, chunk_id, capture_id, chunk_type, content_text)
+                    VALUES ('delete', old.rowid, old.chunk_id, old.capture_id, old.chunk_type, old.content_text);
+                    INSERT INTO chunks_fts(rowid, chunk_id, capture_id, chunk_type, content_text)
+                    VALUES (new.rowid, new.chunk_id, new.capture_id, new.chunk_type, new.content_text);
+                END;
+                INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild');
+                """
+            )
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON;")
+
+
 def init_db(db_path: str | Path) -> sqlite3.Connection:
     """Initialize the GhostTrace database schema and return an open connection."""
     conn = connect_db(db_path)
     conn.executescript(SCHEMA_SQL)
+    _migrate_chunks_check_constraint(conn)
     conn.commit()
     return conn
 

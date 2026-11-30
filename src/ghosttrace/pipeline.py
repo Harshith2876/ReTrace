@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 import uuid
@@ -333,6 +334,16 @@ class IngestionPipeline:
             route_parts.append("vlm")
         extraction_route = "+".join(route_parts)
 
+        # Layer 3 OCR URL fallback when browser UIA missed source_uri
+        resolved_source_uri = uia.source_uri
+        if (
+            resolved_source_uri is None
+            and ocr_text
+            and uia.app_name.strip().lower()
+            in {"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe"}
+        ):
+            resolved_source_uri = extract_url_from_text_fallback(ocr_text)
+
         topic_hint = (
             vlm_payload.visual_summary[:120]
             if vlm_payload is not None and vlm_payload.visual_summary
@@ -343,22 +354,21 @@ class IngestionPipeline:
             window_title=uia.window_title,
             timestamp_ms=frame.captured_at_ms,
             topic_hint=topic_hint,
+            source_uri=resolved_source_uri,
         )
 
+        structured_payload: dict[str, object] = {}
+        if vlm_payload is not None:
+            structured_payload = json.loads(
+                vlm_payload.to_compact_json(self.config.vlm.max_payload_bytes)
+            )
+        if uia.open_tabs:
+            structured_payload["open_tabs"] = list(uia.open_tabs)
         structured_json = (
-            vlm_payload.to_compact_json(self.config.vlm.max_payload_bytes)
-            if vlm_payload is not None
+            json.dumps(structured_payload, ensure_ascii=False, separators=(",", ":"))
+            if structured_payload
             else None
         )
-        # Layer 3 OCR URL fallback when browser UIA missed source_uri
-        resolved_source_uri = uia.source_uri
-        if (
-            resolved_source_uri is None
-            and ocr_text
-            and uia.app_name.strip().lower()
-            in {"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe"}
-        ):
-            resolved_source_uri = extract_url_from_text_fallback(ocr_text)
 
         capture = CaptureRecord(
             capture_id=f"cap_{uuid.uuid4().hex[:16]}",
@@ -374,14 +384,15 @@ class IngestionPipeline:
             session_topic_snap=session.session_topic,
         )
 
-        header_parts = [p.strip() for p in (uia.app_name, uia.window_title) if p and p.strip()]
-        header_line = " | ".join(header_parts)
         if uia.ui_text and uia.ui_text.strip():
-            effective_ui_text: str | None = (
-                f"{uia.ui_text}\n{header_line}" if header_line else uia.ui_text
-            )
+            effective_ui_text: str | None = uia.ui_text.strip()
+        elif ocr_text and ocr_text.strip():
+            effective_ui_text = None
+        elif vlm_payload is not None and vlm_payload.visual_summary:
+            effective_ui_text = None
         else:
-            effective_ui_text = header_line or None
+            header_parts = [p.strip() for p in (uia.app_name, uia.window_title) if p and p.strip()]
+            effective_ui_text = " | ".join(header_parts) or None
 
         index_res = self.indexer.index_capture(
             capture,
@@ -389,6 +400,7 @@ class IngestionPipeline:
             ui_text=effective_ui_text,
             ocr_text=ocr_text or None,
             topic=session.session_topic,
+            open_tabs=uia.open_tabs or None,
         )
         if not index_res.indexed:
             return TickResult(

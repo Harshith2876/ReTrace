@@ -300,3 +300,128 @@ def test_end_to_end_pipeline_indexes_and_drops_sensitive_frames(tmp_path) -> Non
         assert total_captures == 1
     finally:
         conn.close()
+
+
+def test_browser_uia_separates_document_and_open_tabs_and_ranks_primary_above_tabs(tmp_path) -> None:
+    from types import SimpleNamespace
+
+    from ghosttrace.extractors.uia_windows import WindowsUIAProvider
+    from ghosttrace.schemas import CaptureRecord
+    from ghosttrace.storage.indexer import CaptureIndexer
+    from ghosttrace.storage.session_tracker import SessionTracker
+
+    class _FakeRect:
+        left, top, right, bottom = 0, 125, 1920, 1030
+
+    class _FakeCtrl:
+        def __init__(self, ctype: str, name: str, children=None, rect=None) -> None:
+            self.ControlTypeName = ctype
+            self.Name = name
+            self._children = children or []
+            self.BoundingRectangle = rect
+
+        def GetChildren(self):
+            return self._children
+
+        def Exists(self, *_args):
+            return True
+
+    doc_ctrl = _FakeCtrl(
+        "DocumentControl",
+        "Myntra Product Page",
+        children=[
+            _FakeCtrl("TextControl", "Best Price: Rs. 359"),
+            _FakeCtrl("TextControl", "Coupon code: MYNTRASAVE"),
+            _FakeCtrl("TextControl", "X"),  # 1-char icon noise skipped
+        ],
+        rect=_FakeRect(),
+    )
+    tab_strip = _FakeCtrl(
+        "TabControl",
+        "Tabs",
+        children=[
+            _FakeCtrl("TabItemControl", "Roadster Shirt - Google Chrome"),  # active tab excluded
+            _FakeCtrl("TabItemControl", "Harshith2876/Traceback - Google Chrome"),
+            _FakeCtrl("TabItemControl", "Gemini - Audio playing"),
+            _FakeCtrl("TabItemControl", "New Tab"),
+        ],
+    )
+
+    class _FakeWin:
+        def DocumentControl(self, **_kwargs):
+            return doc_ctrl
+
+        def GetChildren(self):
+            return [tab_strip, doc_ctrl]
+
+    class _FakeAuto:
+        @staticmethod
+        def WalkTree(root, getChildren=None, includeTop=False, maxDepth=10):
+            def _walk(node, depth):
+                if depth > maxDepth:
+                    return
+                for child in getChildren(node):
+                    yield child, depth
+                    yield from _walk(child, depth + 1)
+
+            yield from _walk(root, 1)
+
+    ui_text, open_tabs, doc_bounds = WindowsUIAProvider.extract_browser_uia_parts(
+        _FakeWin(),
+        _FakeAuto(),
+        active_title="Roadster Shirt - Google Chrome",
+    )
+    assert "Best Price: Rs. 359" in ui_text
+    assert "Coupon code: MYNTRASAVE" in ui_text
+    assert "Gemini" not in ui_text
+    assert open_tabs == ["Harshith2876/Traceback", "Gemini"]
+    assert doc_bounds == (0, 125, 1920, 1030)
+
+    # Verify primary page match outranks secondary open_tabs match for same query
+    conn = init_db(tmp_path / "tab_rank.sqlite3")
+    try:
+        tracker = SessionTracker(conn)
+        indexer = CaptureIndexer(conn)
+        t0 = 1_700_000_000_000
+        sess1 = tracker.get_or_create_session(
+            "chrome.exe", "Myntra", t0, source_uri="https://www.myntra.com/shirts/1"
+        )
+        indexer.index_capture(
+            CaptureRecord(
+                capture_id="cap_bg_tab",
+                session_id=sess1.session_id,
+                captured_at_ms=t0,
+                app_name="chrome.exe",
+                window_title="Myntra Shirts",
+                source_uri="https://www.myntra.com/shirts/1",
+                extraction_route="uia",
+            ),
+            ui_text="Buy cotton shirts online",
+            open_tabs=["Traceback Architecture Docs"],
+            skip_duplicates=False,
+        )
+
+        sess2 = tracker.get_or_create_session(
+            "chrome.exe", "Traceback Repo", t0 + 2_000, source_uri="https://github.com/Harshith2876/Traceback"
+        )
+        indexer.index_capture(
+            CaptureRecord(
+                capture_id="cap_active_page",
+                session_id=sess2.session_id,
+                captured_at_ms=t0 + 2_000,
+                app_name="chrome.exe",
+                window_title="Traceback Architecture Docs",
+                source_uri="https://github.com/Harshith2876/Traceback",
+                extraction_route="uia",
+            ),
+            ui_text="Traceback Architecture Docs and README guide",
+            open_tabs=["Myntra Shirts"],
+            skip_duplicates=False,
+        )
+
+        hits = HybridSearcher(conn, embedder=indexer.embedder).search("Traceback")
+        assert len(hits) == 2
+        assert hits[0].capture.capture_id == "cap_active_page"
+        assert hits[0].rrf_score > hits[1].rrf_score
+    finally:
+        conn.close()

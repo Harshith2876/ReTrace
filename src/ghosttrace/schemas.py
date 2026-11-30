@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-ChunkType = Literal["visual_summary", "ui_text", "ocr_text", "topic"]
+ChunkType = Literal["visual_summary", "ui_text", "ocr_text", "topic", "open_tabs"]
 PrivacyRisk = Literal["none", "low", "medium", "high"]
 
 

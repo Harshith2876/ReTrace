@@ -254,18 +254,18 @@ def cmd_run(
 
 
 def cmd_debug_url(*, delay_s: float = 3.0) -> int:
-    """Wait briefly, inspect foreground window via UIA, and print URL layer diagnostics."""
+    """Wait briefly, inspect foreground window via UIA + SourceResolver, and print diagnostics."""
     if delay_s > 0:
-        print(f"Switch to your browser window... inspecting in {delay_s:.1f}s", flush=True)
+        print(f"Switch to your target window... inspecting in {delay_s:.1f}s", flush=True)
         time.sleep(delay_s)
     with _windows_com_context():
         ctx = WindowsUIAProvider().inspect_foreground()
-    print(f"app_name:     {ctx.app_name}")
-    print(f"window_title: {ctx.window_title}")
-    print(f"url_layer:    {ctx.url_layer}")
-    print(f"source_uri:   {ctx.source_uri}")
-    if ctx.source_locator:
-        print(f"locator:      {ctx.source_locator}")
+    print(f"app_name:       {ctx.app_name}")
+    print(f"window_title:   {ctx.window_title}")
+    print(f"url_layer:      {ctx.url_layer}")
+    print(f"resolver_layer: {ctx.resolver_layer}")
+    print(f"source_uri:     {ctx.source_uri}")
+    print(f"source_locator: {ctx.source_locator}")
     return 0
 
 
@@ -303,8 +303,11 @@ def build_parser() -> argparse.ArgumentParser:
     purge_group.add_argument("--all", action="store_true", help="Delete all sessions/captures/chunks.")
     purge_group.add_argument("--capture-id", help="Delete a specific capture_id and its chunks.")
 
-    debug_p = sub.add_parser("debug-url", help="Inspect active foreground window and URL extraction layer.")
+    debug_p = sub.add_parser("debug-url", help="Inspect active foreground window and source/URL resolution.")
     debug_p.add_argument("--delay", type=float, default=3.0, help="Delay in seconds before inspecting.")
+
+    debug_src_p = sub.add_parser("debug-source", help="Alias for debug-url: inspect universal source resolution.")
+    debug_src_p.add_argument("--delay", type=float, default=3.0, help="Delay in seconds before inspecting.")
 
     return parser
 
@@ -337,6 +340,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             purge_all=args.all,
             capture_id=args.capture_id,
         )
-    if args.command == "debug-url":
+    if args.command in {"debug-url", "debug-source"}:
         return cmd_debug_url(delay_s=args.delay)
     return 1

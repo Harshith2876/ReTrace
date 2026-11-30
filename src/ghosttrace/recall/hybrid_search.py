@@ -28,6 +28,22 @@ def _sanitize_fts_query(query: str) -> str:
     return " OR ".join(f'"{tok}"*' for tok in tokens)
 
 
+_LEGACY_NOISE_SQL = (
+    "AND LOWER(TRIM(cap.window_title)) NOT IN ('program manager', 'task switching') "
+    "AND NOT (LOWER(TRIM(cap.app_name)) = 'explorer.exe' AND TRIM(cap.window_title) = '')"
+)
+
+
+def _is_legacy_shell_capture(capture: CaptureRecord) -> bool:
+    title_lower = (capture.window_title or "").strip().lower()
+    app_lower = (capture.app_name or "").strip().lower()
+    if title_lower in {"program manager", "task switching"}:
+        return True
+    if app_lower == "explorer.exe" and not title_lower:
+        return True
+    return False
+
+
 def clean_snippet(text: str, max_chars: int = 220) -> str:
     """Collapse repeated whitespace/newlines and trim cleanly at word boundaries."""
     collapsed = " ".join((text or "").split()).strip()
@@ -110,6 +126,7 @@ class HybridSearcher:
             JOIN captures AS cap ON cap.capture_id = c.capture_id
             WHERE c.embedding IS NOT NULL
             {deleted_filter}
+            {_LEGACY_NOISE_SQL}
             """
         ).fetchall()
 
@@ -170,6 +187,7 @@ class HybridSearcher:
             JOIN captures AS cap ON cap.capture_id = c.capture_id
             WHERE ({where_tokens})
             {deleted_filter}
+            {_LEGACY_NOISE_SQL}
             ORDER BY cap.captured_at_ms DESC, c.chunk_index ASC
             LIMIT ?
             """,
@@ -293,6 +311,8 @@ class HybridSearcher:
             )
             if r_bm25 is None and r_vec is None and r_like is not None:
                 rrf_score = 1.0 / (k + r_like)
+            if meta["chunk_type"] == "open_tabs":
+                rrf_score *= 0.45
             cap_id = meta["capture_id"]
             if r_bm25 is not None or r_like is not None:
                 capture_has_keyword[cap_id] = True
@@ -335,7 +355,7 @@ class HybridSearcher:
                 continue
 
             capture = self._fetch_capture(cap_id, include_deleted=include_deleted)
-            if capture is None:
+            if capture is None or _is_legacy_shell_capture(capture):
                 continue
 
             title_key = (capture.window_title or "").strip().lower()
@@ -347,7 +367,7 @@ class HybridSearcher:
 
             chunks_sorted = sorted(
                 capture_chunks[cap_id],
-                key=lambda mc: mc.rrf_score,
+                key=lambda mc: (mc.chunk_type not in ("open_tabs", "topic"), mc.rrf_score),
                 reverse=True,
             )
 

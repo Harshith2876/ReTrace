@@ -56,6 +56,46 @@ class WinOCRProvider:
             img.close()
 
 
+_BROWSER_APPS = frozenset({"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe"})
+_BROWSER_MIN_UIA_CHARS = 150
+
+
+def crop_browser_frame_for_ocr(frame: CapturedFrame, uia: UIAContext) -> CapturedFrame:
+    """Return an in-RAM cropped ``CapturedFrame`` covering browser document area only."""
+    if frame.wiped or frame.rgb_array is None:
+        return frame
+    is_browser = uia.app_name.strip().lower() in _BROWSER_APPS or uia.document_bounds is not None
+    if not is_browser or frame.height <= 250 or frame.width <= 120:
+        return frame
+
+    arr = frame.rgb_array
+    h, w = arr.shape[:2]
+
+    if uia.document_bounds is not None:
+        left, top, right, bottom = uia.document_bounds
+        x1 = max(0, min(w - 1, left))
+        y1 = max(0, min(h - 1, top))
+        x2 = max(x1 + 1, min(w, right))
+        y2 = max(y1 + 1, min(h, bottom))
+        if (x2 - x1) >= 100 and (y2 - y1) >= 100:
+            return CapturedFrame(
+                rgb_array=arr[y1:y2, x1:x2].copy(),
+                width=x2 - x1,
+                height=y2 - y1,
+                captured_at_ms=frame.captured_at_ms,
+            )
+
+    # Fallback trim: remove top ~125px Chrome toolbar/tab strip and bottom ~50px taskbar
+    y1 = min(125, h // 4)
+    y2 = max(y1 + 100, h - min(50, h // 8))
+    return CapturedFrame(
+        rgb_array=arr[y1:y2, 0:w].copy(),
+        width=w,
+        height=y2 - y1,
+        captured_at_ms=frame.captured_at_ms,
+    )
+
+
 def should_run_ocr(
     uia: UIAContext,
     config: ExtractionConfig | None = None,
@@ -67,10 +107,13 @@ def should_run_ocr(
     title_lower = uia.window_title.strip().lower()
     uri_lower = (uia.source_uri or "").strip().lower()
 
-    if len(uia.ui_text.strip()) < cfg.min_uia_text_chars:
+    is_browser = app_lower in _BROWSER_APPS or uia.document_bounds is not None
+    min_chars = max(cfg.min_uia_text_chars, _BROWSER_MIN_UIA_CHARS) if is_browser else cfg.min_uia_text_chars
+
+    if len(uia.ui_text.strip()) < min_chars:
         return (
             True,
-            f"UIA text is sparse ({len(uia.ui_text.strip())} < {cfg.min_uia_text_chars} chars).",
+            f"UIA text is sparse ({len(uia.ui_text.strip())} < {min_chars} chars).",
         )
 
     for forced_app in cfg.ocr_force_apps:
@@ -97,5 +140,10 @@ def run_conditional_ocr(
         return "", False, reason
 
     ocr = provider if provider is not None else WinOCRProvider()
-    text = ocr.recognize(frame).strip()
-    return text, True, reason
+    target_frame = crop_browser_frame_for_ocr(frame, uia)
+    try:
+        text = ocr.recognize(target_frame).strip()
+        return text, True, reason
+    finally:
+        if target_frame is not frame:
+            target_frame.wipe()
