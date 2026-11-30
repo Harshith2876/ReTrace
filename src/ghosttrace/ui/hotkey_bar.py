@@ -22,6 +22,13 @@ from ghosttrace.recall.source_jump import (
     resolve_jump_target,
     reveal_in_explorer,
 )
+from ghosttrace.recall.temporal_search import (
+    TemporalAnchorInfo,
+    TimelineItem,
+    TimelineWindow,
+    format_short_clock,
+    get_global_timeline_window,
+)
 from ghosttrace.schemas import CaptureRecord
 
 # Win32 RegisterHotKey constants
@@ -329,6 +336,8 @@ class SpotlightEntry(BaseModel):
     full_text: str = ""
     open_tabs: list[str] = []
     match_quality: str = "exact"
+    captured_at_ms: int = 0
+    temporal_anchor: TemporalAnchorInfo | None = None
 
     def format_lines(self) -> tuple[str, str]:
         """Return a concise two-line representation for headless inspection."""
@@ -435,6 +444,8 @@ def format_hit_to_entry(hit: SearchHit, *, full_text: str | None = None) -> Spot
         full_text=resolved_full_text,
         open_tabs=open_tabs,
         match_quality=hit.match_quality,
+        captured_at_ms=cap.captured_at_ms,
+        temporal_anchor=hit.temporal_anchor,
     )
 
 
@@ -453,6 +464,7 @@ class SpotlightController:
         self.config = config if config is not None else load_config().recall
         self.jump_executor = jump_executor if jump_executor is not None else execute_jump
         self.scope_label = scope_label
+        self.last_temporal_anchor: TemporalAnchorInfo | None = None
 
     def _fetch_capture_full_text(self, capture_id: str) -> str:
         try:
@@ -491,6 +503,7 @@ class SpotlightController:
     ) -> list[SpotlightEntry]:
         """Run Hybrid RAG search for ``query`` and format entries for the UI."""
         cleaned = query.strip()
+        self.last_temporal_anchor = None
         if not cleaned:
             return []
         fetch_limit = self.config.top_k * 3 if app_filter else self.config.top_k
@@ -499,6 +512,7 @@ class SpotlightController:
             limit=fetch_limit,
             expand_neighbors=self.config.expand_neighbors,
         )
+        self.last_temporal_anchor = self.searcher.last_temporal_anchor
         entries: list[SpotlightEntry] = []
         target_app = app_filter.strip().lower() if app_filter else None
         for hit in hits:
@@ -514,6 +528,50 @@ class SpotlightController:
                 break
         return entries
 
+    def fetch_entry_by_id(self, capture_id: str) -> SpotlightEntry | None:
+        """Load and hydrate a single capture by ``capture_id`` for timeline scrubbing."""
+        cap = self._fetch_capture_row(capture_id)
+        if cap is None:
+            return None
+        full_text = self._fetch_capture_full_text(cap.capture_id)
+        prev_cap = (
+            self._fetch_capture_row(cap.prev_capture_id)
+            if self.config.expand_neighbors
+            else None
+        )
+        next_cap = (
+            self._fetch_capture_row(cap.next_capture_id)
+            if self.config.expand_neighbors
+            else None
+        )
+        hit = SearchHit(
+            capture=cap,
+            rrf_score=1.0,
+            match_quality="exact",
+            snippet=clean_snippet(full_text or cap.window_title, max_chars=200),
+            prev_capture=prev_cap,
+            next_capture=next_cap,
+        )
+        return format_hit_to_entry(hit, full_text=full_text)
+
+    def get_timeline(
+        self,
+        capture_id: str,
+        *,
+        before: int = 2,
+        after: int = 2,
+    ) -> TimelineWindow | None:
+        """Return cross-app global ``TimelineWindow`` centered on ``capture_id``."""
+        try:
+            return get_global_timeline_window(
+                self.searcher.conn,
+                capture_id,
+                before=before,
+                after=after,
+            )
+        except Exception:
+            return None
+
     def list_recent(
         self,
         *,
@@ -521,6 +579,7 @@ class SpotlightController:
         limit: int | None = None,
     ) -> list[SpotlightEntry]:
         """List recent unique memories when browsing with an empty search query."""
+        self.last_temporal_anchor = None
         max_items = limit if limit is not None else max(self.config.top_k, 8)
         try:
             params: list[Any] = []
@@ -747,6 +806,9 @@ class SpotlightPopupApp:
         self.active_app_filter: str | None = None
         self.entries: list[SpotlightEntry] = []
         self._selected_idx: int | None = None
+        self._active_entry: SpotlightEntry | None = None
+        self._timeline_window: TimelineWindow | None = None
+        self._scrubbed_from_idx: int | None = None
         self._card_frames: list[Any] = []
         self._pill_buttons: dict[str | None, Any] = {}
         self._visible = False
@@ -897,6 +959,43 @@ class SpotlightPopupApp:
         self.pills_frame.pack(fill="x", pady=(8, 0))
 
         tk.Frame(outer, bg=_BORDER_DEFAULT, height=1).pack(fill="x")
+
+        # Sleek 1-line Anchor Banner (packed only when a relational temporal query matches)
+        self.anchor_banner = tk.Frame(
+            outer,
+            bg=_BG_CARD,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            padx=12,
+            pady=5,
+        )
+        self.anchor_lbl = tk.Label(
+            self.anchor_banner,
+            text="",
+            bg=_BG_CARD,
+            fg=_LINK_TEXT,
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+        )
+        self.anchor_lbl.pack(side="left", fill="x", expand=True)
+
+        self.jump_anchor_btn = tk.Button(
+            self.anchor_banner,
+            text="Jump to Anchor",
+            command=self._on_jump_to_anchor,
+            bg=_BTN_SECONDARY_BG,
+            fg=_PILL_TEXT,
+            activebackground=_BTN_SECONDARY_HOVER,
+            activeforeground=_TEXT_PRIMARY,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            relief="flat",
+            font=("Segoe UI", 8),
+            padx=8,
+            pady=1,
+            cursor="hand2",
+        )
+        self.jump_anchor_btn.pack(side="right")
 
         # Responsive Draggable Split Body (vertical in Drawer mode, horizontal in Fullscreen)
         self.body = tk.Frame(outer, bg=_BG_ROOT, padx=12, pady=10)
@@ -1066,6 +1165,71 @@ class SpotlightPopupApp:
         )
         # Packed dynamically only when selected memory has a local file:/// URI
 
+        # Compact single-row Global Cross-App Timeline Strip above action buttons
+        self.timeline_bar = tk.Frame(
+            self.right_pane,
+            bg=_BG_SURFACE,
+            pady=4,
+        )
+        self.timeline_bar.pack(side="bottom", fill="x", pady=(6, 0))
+
+        self.earlier_btn = tk.Button(
+            self.timeline_bar,
+            text="← Earlier",
+            command=self._step_earlier,
+            bg=_BTN_SECONDARY_BG,
+            fg=_PILL_TEXT,
+            activebackground=_BTN_SECONDARY_HOVER,
+            activeforeground=_TEXT_PRIMARY,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            relief="flat",
+            font=("Segoe UI", 8),
+            padx=6,
+            pady=2,
+            cursor="hand2",
+            state="disabled",
+        )
+        self.earlier_btn.pack(side="left")
+
+        self.timeline_chips_frame = tk.Frame(self.timeline_bar, bg=_BG_SURFACE)
+        self.timeline_chips_frame.pack(side="left", fill="x", expand=True, padx=4)
+
+        self.back_match_btn = tk.Button(
+            self.timeline_bar,
+            text="Back to Match",
+            command=self._back_to_match,
+            bg=_PILL_ACTIVE_BG,
+            fg=_PILL_ACTIVE_FG,
+            activebackground=_BTN_PRIMARY_HOVER,
+            activeforeground=_PILL_ACTIVE_FG,
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=2,
+            cursor="hand2",
+        )
+        # Packed dynamically only when scrubbed away from selected search match
+
+        self.later_btn = tk.Button(
+            self.timeline_bar,
+            text="Later →",
+            command=self._step_later,
+            bg=_BTN_SECONDARY_BG,
+            fg=_PILL_TEXT,
+            activebackground=_BTN_SECONDARY_HOVER,
+            activeforeground=_TEXT_PRIMARY,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            relief="flat",
+            font=("Segoe UI", 8),
+            padx=6,
+            pady=2,
+            cursor="hand2",
+            state="disabled",
+        )
+        self.later_btn.pack(side="right")
+
         text_frame = tk.Frame(
             self.right_pane,
             bg=_BG_ELEVATED,
@@ -1124,6 +1288,10 @@ class SpotlightPopupApp:
         self.search_entry.bind("<Return>", self._on_activate)
         self.root.bind("<Escape>", lambda _e: self.hide())
         self.root.bind("<F11>", lambda _e: self.toggle_layout_mode())
+        self.root.bind("<Alt-Left>", lambda _e: self._step_earlier())
+        self.root.bind("<Alt-Right>", lambda _e: self._step_later())
+        self.search_entry.bind("<Alt-Left>", lambda _e: self._step_earlier())
+        self.search_entry.bind("<Alt-Right>", lambda _e: self._step_later())
 
         self._apply_layout_mode()
         self.root.withdraw()
@@ -1311,14 +1479,146 @@ class SpotlightPopupApp:
                 pass
         self._search_after_id = self.root.after(120, self._perform_search)
 
+    def _refresh_anchor_banner(self) -> None:
+        anchor = self.controller.last_temporal_anchor
+        if anchor is None:
+            self.anchor_banner.pack_forget()
+            return
+        arrow_label = {
+            "after": "After",
+            "before": "Before",
+            "around": "Around",
+        }.get(anchor.relation, "Around")
+        self.anchor_lbl.configure(
+            text=f"Anchor: {anchor.anchor_friendly_app} — {anchor.anchor_title[:34]} ({anchor.anchor_time_label})  →  {arrow_label}"
+        )
+        if not self.anchor_banner.winfo_manager():
+            self.anchor_banner.pack(fill="x", before=self.body)
+
+    def _clear_timeline_chips(self) -> None:
+        for child in self.timeline_chips_frame.winfo_children():
+            child.destroy()
+
+    def _render_timeline_strip(self, capture_id: str | None) -> None:
+        self._clear_timeline_chips()
+        if not capture_id:
+            self._timeline_window = None
+            self.earlier_btn.configure(state="disabled")
+            self.later_btn.configure(state="disabled")
+            self.back_match_btn.pack_forget()
+            return
+
+        before_n = 3 if self.layout_mode == "fullscreen" else 2
+        after_n = 3 if self.layout_mode == "fullscreen" else 2
+        window = self.controller.get_timeline(capture_id, before=before_n, after=after_n)
+        self._timeline_window = window
+        if window is None:
+            self.earlier_btn.configure(state="disabled")
+            self.later_btn.configure(state="disabled")
+            self.back_match_btn.pack_forget()
+            return
+
+        self.earlier_btn.configure(state="normal" if window.before else "disabled")
+        self.later_btn.configure(state="normal" if window.after else "disabled")
+
+        if self._scrubbed_from_idx is not None:
+            if not self.back_match_btn.winfo_manager():
+                self.back_match_btn.pack(side="right", padx=(4, 4))
+        else:
+            self.back_match_btn.pack_forget()
+
+        max_app_chars = 10 if self.layout_mode == "fullscreen" else 7
+        for item in window.before:
+            chip = self.tk.Button(
+                self.timeline_chips_frame,
+                text=item.chip_label(max_app_chars=max_app_chars),
+                command=lambda cid=item.capture_id: self._scrub_to_capture_id(cid),
+                bg=_PILL_BG,
+                fg=_TEXT_SECONDARY,
+                activebackground=_BTN_SECONDARY_HOVER,
+                activeforeground=_TEXT_PRIMARY,
+                highlightbackground=_BORDER_DEFAULT,
+                highlightthickness=1,
+                relief="flat",
+                font=("Segoe UI", 8),
+                padx=5,
+                pady=1,
+                cursor="hand2",
+            )
+            chip.pack(side="left", padx=2)
+
+        cur_clock = format_short_clock(window.current.captured_at_ms)
+        cur_chip = self.tk.Label(
+            self.timeline_chips_frame,
+            text=f"● {cur_clock}",
+            bg=_PILL_ACTIVE_BG,
+            fg=_PILL_ACTIVE_FG,
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=2,
+        )
+        cur_chip.pack(side="left", padx=3)
+
+        for item in window.after:
+            chip = self.tk.Button(
+                self.timeline_chips_frame,
+                text=item.chip_label(max_app_chars=max_app_chars),
+                command=lambda cid=item.capture_id: self._scrub_to_capture_id(cid),
+                bg=_PILL_BG,
+                fg=_TEXT_SECONDARY,
+                activebackground=_BTN_SECONDARY_HOVER,
+                activeforeground=_TEXT_PRIMARY,
+                highlightbackground=_BORDER_DEFAULT,
+                highlightthickness=1,
+                relief="flat",
+                font=("Segoe UI", 8),
+                padx=5,
+                pady=1,
+                cursor="hand2",
+            )
+            chip.pack(side="left", padx=2)
+
+    def _scrub_to_capture_id(self, capture_id: str) -> None:
+        entry = self.controller.fetch_entry_by_id(capture_id)
+        if entry is None:
+            return
+        if self._scrubbed_from_idx is None:
+            self._scrubbed_from_idx = self._selected_idx
+        self._update_details_panel(entry, is_scrubbed=True)
+
+    def _step_earlier(self) -> str:
+        if self._timeline_window and self._timeline_window.before:
+            self._scrub_to_capture_id(self._timeline_window.before[-1].capture_id)
+        return "break"
+
+    def _step_later(self) -> str:
+        if self._timeline_window and self._timeline_window.after:
+            self._scrub_to_capture_id(self._timeline_window.after[0].capture_id)
+        return "break"
+
+    def _back_to_match(self) -> None:
+        idx = self._scrubbed_from_idx
+        self._scrubbed_from_idx = None
+        if idx is not None and 0 <= idx < len(self.entries):
+            self._select_index(idx)
+        elif self.entries:
+            self._select_index(0)
+
+    def _on_jump_to_anchor(self) -> None:
+        anchor = self.controller.last_temporal_anchor
+        if anchor is not None:
+            self._scrub_to_capture_id(anchor.anchor_capture_id)
+
     def _perform_search(self) -> None:
         self._search_after_id = None
+        self._scrubbed_from_idx = None
         query = self.query_var.get()
         self._refresh_header_state()
         if query.strip():
             self.entries = self.controller.search(query, app_filter=self.active_app_filter)
         else:
             self.entries = self.controller.list_recent(app_filter=self.active_app_filter)
+        self._refresh_anchor_banner()
         self._render_cards(query)
 
     def _clear_cards_ui(self) -> None:
@@ -1329,6 +1629,10 @@ class SpotlightPopupApp:
     def _render_empty_state(self, query: str) -> None:
         self._clear_cards_ui()
         self._selected_idx = None
+        self._active_entry = None
+        self._scrubbed_from_idx = None
+        self._refresh_anchor_banner()
+        self._render_timeline_strip(None)
         total = self.controller.capture_count()
 
         if total == 0:
@@ -1440,13 +1744,18 @@ class SpotlightPopupApp:
             app_pill.pack(side="left")
 
             time_text = f"  •  {entry.card_time_str}"
-            if entry.match_quality == "semantic":
+            if entry.temporal_anchor is not None:
+                time_text += (
+                    f"  •  {entry.temporal_anchor.relative_delta} "
+                    f"{entry.temporal_anchor.relation} anchor"
+                )
+            elif entry.match_quality == "semantic":
                 time_text += "  •  Semantic"
             meta_lbl = self.tk.Label(
                 meta_row,
                 text=time_text,
                 bg=_BG_CARD,
-                fg=_TEXT_MUTED,
+                fg=_LINK_TEXT if entry.temporal_anchor is not None else _TEXT_MUTED,
                 font=("Segoe UI", 8),
                 anchor="w",
             )
@@ -1515,6 +1824,7 @@ class SpotlightPopupApp:
         if not self.entries or idx < 0 or idx >= len(self.entries):
             return
         self._selected_idx = idx
+        self._scrubbed_from_idx = None
 
         for i, card in enumerate(self._card_frames):
             selected = i == idx
@@ -1524,7 +1834,7 @@ class SpotlightPopupApp:
             self._set_card_bg(card, bg)
 
         self._scroll_card_into_view(idx)
-        self._update_details_panel(self.entries[idx])
+        self._update_details_panel(self.entries[idx], is_scrubbed=False)
 
     def _scroll_card_into_view(self, idx: int) -> None:
         if idx < 0 or idx >= len(self._card_frames):
@@ -1598,7 +1908,8 @@ class SpotlightPopupApp:
         else:
             self.detail_text.yview_moveto(0.0)
 
-    def _update_details_panel(self, entry: SpotlightEntry) -> None:
+    def _update_details_panel(self, entry: SpotlightEntry, *, is_scrubbed: bool = False) -> None:
+        self._active_entry = entry
         self.detail_title_lbl.configure(text=clamp_inspector_title(entry.window_title))
         self.detail_meta_lbl.configure(
             text=f"{entry.friendly_app} ({entry.app_name})  •  {entry.timestamp_str}"
@@ -1652,15 +1963,28 @@ class SpotlightPopupApp:
             tabs_bullets = "\n".join(f"• {tab}" for tab in entry.open_tabs)
             muted_suffix = f"\n\n--- Open Tabs (Context) ---\n{tabs_bullets}"
 
-        self._set_detail_text(body, muted_suffix=muted_suffix, query=self.query_var.get())
+        query_hl = "" if is_scrubbed else self.query_var.get()
+        self._set_detail_text(body, muted_suffix=muted_suffix, query=query_hl)
+        self._render_timeline_strip(entry.capture_id)
+        scrub_prefix = "Timeline Scrub  •  " if is_scrubbed else ""
         self.status_lbl.configure(
-            text=f"{len(self.entries)} memory item(s)  •  {entry.jump_action.display_hint}  •  F11: Toggle View"
+            text=(
+                f"{scrub_prefix}{len(self.entries)} memory item(s)  •  "
+                f"{entry.jump_action.display_hint}  •  Alt+←/→: Timeline  •  F11: View"
+            )
         )
 
+    def _current_action_entry(self) -> SpotlightEntry | None:
+        if self._active_entry is not None:
+            return self._active_entry
+        if self._selected_idx is not None and 0 <= self._selected_idx < len(self.entries):
+            return self.entries[self._selected_idx]
+        return None
+
     def _copy_selected_link(self) -> None:
-        if self._selected_idx is None or not (0 <= self._selected_idx < len(self.entries)):
+        entry = self._current_action_entry()
+        if entry is None:
             return
-        entry = self.entries[self._selected_idx]
         target = entry.jump_action.target or entry.source_uri
         if not target:
             return
@@ -1673,10 +1997,8 @@ class SpotlightPopupApp:
             pass
 
     def _reveal_selected_file(self) -> None:
-        if self._selected_idx is None or not (0 <= self._selected_idx < len(self.entries)):
-            return
-        entry = self.entries[self._selected_idx]
-        if entry.jump_action.kind != "local_file":
+        entry = self._current_action_entry()
+        if entry is None or entry.jump_action.kind != "local_file":
             return
         target = entry.source_uri or entry.jump_action.target
         if reveal_in_explorer(target):
@@ -1703,8 +2025,10 @@ class SpotlightPopupApp:
             self.hide()
 
     def _on_activate(self, _event: Any = None) -> str:
-        if self._selected_idx is not None and 0 <= self._selected_idx < len(self.entries):
-            self._activate_index(self._selected_idx)
+        entry = self._current_action_entry()
+        if entry is not None:
+            self.controller.activate(entry)
+            self.hide()
         return "break"
 
     def request_stop(self) -> None:

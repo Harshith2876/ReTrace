@@ -42,6 +42,9 @@ CREATE TABLE IF NOT EXISTS captures (
 CREATE INDEX IF NOT EXISTS idx_captures_session_time
     ON captures(session_id, captured_at_ms);
 
+CREATE INDEX IF NOT EXISTS idx_captures_global_time
+    ON captures(is_deleted, captured_at_ms);
+
 CREATE TABLE IF NOT EXISTS chunks (
     chunk_id TEXT PRIMARY KEY,
     capture_id TEXT NOT NULL,

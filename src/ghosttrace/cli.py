@@ -15,6 +15,7 @@ from ghosttrace.extractors.uia_windows import WindowsUIAProvider
 from ghosttrace.pipeline import TickResult
 from ghosttrace.recall.hybrid_search import HybridSearcher
 from ghosttrace.recall.source_jump import resolve_jump_target
+from ghosttrace.recall.temporal_search import format_short_clock, get_global_timeline_window
 from ghosttrace.storage.db import init_db
 from ghosttrace.storage.indexer import create_embedder, describe_embedder
 from ghosttrace.ui.hotkey_bar import SpotlightController, SpotlightPopupApp, format_timestamp_ms
@@ -55,10 +56,17 @@ def cmd_search(
             print("No matching memories found.")
             return 0
 
+        anchor = hits[0].temporal_anchor
+        if anchor is not None:
+            print(
+                f"Anchor: {anchor.anchor_friendly_app} — {anchor.anchor_title} "
+                f"({anchor.anchor_time_label}) -> {anchor.relation.capitalize()}"
+            )
+
         for idx, hit in enumerate(hits, start=1):
             cap = hit.capture
             ts_str = format_timestamp_ms(cap.captured_at_ms)
-            jump = resolve_jump_target(cap.source_uri, cap.source_locator)
+            jump = resolve_jump_target(cap.source_uri, cap.source_locator, app_name=cap.app_name)
             snippet = (
                 " ".join(hit.matched_chunks[0].content_text.split())
                 if hit.matched_chunks
@@ -67,7 +75,11 @@ def cmd_search(
             if len(snippet) > 140:
                 snippet = snippet[:137] + "..."
 
-            print(f"[{idx}] {ts_str} | {cap.app_name} | {cap.window_title} (score={hit.rrf_score:.4f})")
+            delta_tag = f" [{hit.temporal_anchor.summary_label()}]" if hit.temporal_anchor else ""
+            print(
+                f"[{idx}] {ts_str}{delta_tag} | {cap.app_name} | {cap.window_title} "
+                f"(score={hit.rrf_score:.4f})"
+            )
             if cap.session_topic_snap:
                 print(f"    Topic: {cap.session_topic_snap}")
             if snippet:
@@ -269,6 +281,63 @@ def cmd_debug_url(*, delay_s: float = 3.0) -> int:
     return 0
 
 
+def cmd_timeline(
+    *,
+    db_path: str | Path,
+    capture_id: str | None = None,
+    before: int = 3,
+    after: int = 3,
+) -> int:
+    """Print the global cross-app Before / Current / After timeline."""
+    conn = init_db(db_path)
+    try:
+        target_id = capture_id
+        if not target_id:
+            row = conn.execute(
+                """
+                SELECT capture_id FROM captures
+                WHERE is_deleted = 0
+                AND LOWER(TRIM(window_title)) NOT IN ('program manager', 'task switching')
+                AND NOT (LOWER(TRIM(app_name)) = 'explorer.exe' AND TRIM(window_title) = '')
+                ORDER BY captured_at_ms DESC, rowid DESC
+                LIMIT 1
+                """
+            ).fetchone()
+            if row is None:
+                print("No captures found.")
+                return 0
+            target_id = str(row["capture_id"])
+
+        window = get_global_timeline_window(conn, target_id, before=before, after=after)
+        if window is None:
+            print(f"Capture '{target_id}' not found.")
+            return 1
+
+        if window.before:
+            print("BEFORE:")
+            for item in window.before:
+                print(
+                    f"  {item.relative_delta:>7} | {format_short_clock(item.captured_at_ms):>8} | "
+                    f"{item.friendly_app:<12} | {item.window_title} ({item.capture_id})"
+                )
+        cur = window.current
+        print("CURRENT:")
+        print(
+            f"  {'● 0s':>7} | {format_short_clock(cur.captured_at_ms):>8} | "
+            f"{cur.friendly_app:<12} | {cur.window_title} ({cur.capture_id})"
+        )
+        if window.after:
+            print("AFTER:")
+            for item in window.after:
+                print(
+                    f"  {item.relative_delta:>7} | {format_short_clock(item.captured_at_ms):>8} | "
+                    f"{item.friendly_app:<12} | {item.window_title} ({item.capture_id})"
+                )
+        return 0
+    finally:
+        conn.close()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ghosttrace",
@@ -309,6 +378,13 @@ def build_parser() -> argparse.ArgumentParser:
     debug_src_p = sub.add_parser("debug-source", help="Alias for debug-url: inspect universal source resolution.")
     debug_src_p.add_argument("--delay", type=float, default=3.0, help="Delay in seconds before inspecting.")
 
+    tl_p = sub.add_parser("timeline", help="Show global cross-app Before / Current / After timeline.")
+    tl_group = tl_p.add_mutually_exclusive_group()
+    tl_group.add_argument("--latest", action="store_true", help="Center timeline on the latest capture (default).")
+    tl_group.add_argument("--id", dest="capture_id", help="Center timeline on a specific capture_id.")
+    tl_p.add_argument("--before", type=int, default=3, help="Number of earlier events to display.")
+    tl_p.add_argument("--after", type=int, default=3, help="Number of later events to display.")
+
     return parser
 
 
@@ -342,4 +418,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     if args.command in {"debug-url", "debug-source"}:
         return cmd_debug_url(delay_s=args.delay)
+    if args.command == "timeline":
+        return cmd_timeline(
+            db_path=db_path,
+            capture_id=args.capture_id,
+            before=args.before,
+            after=args.after,
+        )
     return 1
