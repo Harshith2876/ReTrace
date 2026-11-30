@@ -32,12 +32,24 @@ class WinOCRProvider:
 
         img = frame.to_pil()
         try:
-            result = winocr.recognize_pil(img, self.language)
-            if asyncio.iscoroutine(result):
-                result = asyncio.run(result)
+            sync_fn = getattr(winocr, "recognize_pil_sync", None)
+            if callable(sync_fn):
+                result = sync_fn(img, self.language)
+            else:
+                result = winocr.recognize_pil(img, self.language)
+                if asyncio.iscoroutine(result):
+                    result = asyncio.run(result)
             if isinstance(result, dict):
                 return str(result.get("text", "")).strip()
-            return str(getattr(result, "text", "") or "").strip()
+            text = getattr(result, "text", None)
+            if text:
+                return str(text).strip()
+            lines = getattr(result, "lines", None)
+            if lines:
+                return "\n".join(
+                    str(getattr(line, "text", "") or "").strip() for line in lines
+                ).strip()
+            return ""
         except Exception:
             return ""
         finally:

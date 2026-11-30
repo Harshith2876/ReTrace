@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ctypes
 import re
+import sys
 from pathlib import Path
 from typing import Protocol
 from urllib.parse import parse_qs, urlparse
@@ -12,11 +14,68 @@ from pydantic import BaseModel
 _YOUTUBE_HOST_RE = re.compile(r"(?:^|\.)(?:youtube\.com|youtu\.be)$", re.IGNORECASE)
 _TIME_TOKEN_RE = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(\d+)s?$", re.IGNORECASE)
 _URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
-_WIN_PATH_RE = re.compile(r"([A-Za-z]:\\[^\r\n:*?\"<>|]+\.[A-Za-z0-9]{1,8})")
+_WIN_PATH_RE = re.compile(r"([A-Za-z]:[\\/][^\r\n:*?\"<>|]+\.[A-Za-z0-9]{1,8})")
 _SLIDE_RE = re.compile(r"\bslide\s+(\d+)(?:\s+of\s+\d+)?\b", re.IGNORECASE)
 _PAGE_RE = re.compile(
     r"(?:\bpage\s+(\d+)(?:\s*(?:of|/)\s*\d+)?\b|#page=(\d+)|\b(\d+)\s*/\s*\d+\b)",
     re.IGNORECASE,
+)
+_DOMAIN_PATH_RE = re.compile(
+    r"^(?:localhost(?::\d+)?|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d+)?)(?:[/?#][^\s]*)?$",
+    re.IGNORECASE,
+)
+_DOMAIN_IN_TEXT_RE = re.compile(
+    r"(?:https?://[^\s<>\"']+|\b(?:[A-Za-z0-9-]+\.)+(?:com|org|net|io|dev|ai|in|co|edu|gov|app|xyz|me|info|uk|de|jp|gg|tv)(?:/[^\s<>\"']*)?)",
+    re.IGNORECASE,
+)
+_IGNORED_BROWSER_SCHEMES = (
+    "chrome://",
+    "edge://",
+    "brave://",
+    "opera://",
+    "about:",
+    "devtools://",
+    "chrome-extension://",
+    "extension://",
+)
+_BROWSER_APPS = frozenset({"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe"})
+_ADDRESS_BAR_NAMES = (
+    "Address and search bar",
+    "Search or enter web address",
+    "Search with Google or enter address",
+    "Address field",
+)
+_TASKBAR_NOISE_RE = re.compile(
+    r"\b(?:ENG|US|UK|HIN)\s+(?:IN|US|UK)\s+\d{1,2}:\d{2}\s*(?:AM|PM)\s+\d{1,2}/\d{1,2}/\d{2,4}\b"
+    r"|\b\d{1,2}:\d{2}\s*(?:AM|PM)\s+\d{1,2}/\d{1,2}/\d{2,4}\b",
+    re.IGNORECASE,
+)
+_BROWSER_CHROME_NOISE = frozenset(
+    {
+        "new tab",
+        "close",
+        "minimize",
+        "maximize",
+        "restore",
+        "reload",
+        "refresh",
+        "back",
+        "forward",
+        "extensions",
+        "search tabs",
+        "tab search",
+        "side panel",
+        "bookmark this tab",
+        "customize and control google chrome",
+        "settings and more",
+        "address and search bar",
+        "search or enter web address",
+        "search with google or enter address",
+        "address field",
+        "chrome",
+        "microsoft edge",
+        "x",
+    }
 )
 
 
@@ -27,6 +86,7 @@ class UIAContext(BaseModel):
     window_title: str
     source_uri: str | None = None
     source_locator: str | None = None
+    url_layer: str = "none"
     ui_text: str = ""
     is_fullscreen: bool = False
     window_bounds: tuple[int, int, int, int] | None = None
@@ -77,10 +137,87 @@ def _path_to_file_uri(raw_path: str) -> str:
     cleaned = raw_path.strip().strip('"').strip("'")
     if cleaned.lower().startswith("file://"):
         return cleaned
-    if re.match(r"^[A-Za-z]:\\", cleaned):
+    if re.match(r"^[A-Za-z]:[\\/]", cleaned):
         normalized = cleaned.replace("\\", "/")
         return f"file:///{normalized}"
     return Path(cleaned).as_uri()
+
+
+def normalize_browser_url(raw_url: str | None) -> str | None:
+    """Normalize a browser address-bar string into a valid URL, ignoring internal pages."""
+    if not raw_url:
+        return None
+    cleaned = raw_url.strip()
+    if not cleaned:
+        return None
+    lower = cleaned.lower()
+    if lower.startswith(_IGNORED_BROWSER_SCHEMES):
+        return None
+    if re.match(r"^[A-Za-z]:[\\/]", cleaned):
+        return _path_to_file_uri(cleaned)
+    if lower.startswith(("http://", "https://", "file://")):
+        return cleaned
+    if _DOMAIN_PATH_RE.match(cleaned):
+        return f"https://{cleaned}"
+    return None
+
+
+def _looks_like_url_or_domain(val: str) -> bool:
+    cleaned = val.strip()
+    if not cleaned or " " in cleaned:
+        return False
+    lower = cleaned.lower()
+    if lower.startswith(_IGNORED_BROWSER_SCHEMES):
+        return False
+    if lower.startswith(("http://", "https://", "file://", "localhost")):
+        return True
+    if re.match(r"^[A-Za-z]:[\\/]", cleaned):
+        return True
+    return bool(_DOMAIN_PATH_RE.match(cleaned))
+
+
+def extract_url_from_text_fallback(text: str) -> str | None:
+    """Layer 3 URL fallback: extract first valid non-internal URL or domain/path from text."""
+    if not text:
+        return None
+    for match in _DOMAIN_IN_TEXT_RE.finditer(text):
+        candidate = match.group(0).rstrip(".,;:!?)\"'")
+        normalized = normalize_browser_url(candidate)
+        if normalized is not None:
+            return normalized
+    return None
+
+
+def clean_ui_text_lines(
+    lines: list[str],
+    *,
+    is_browser: bool = False,
+    window_title: str = "",
+) -> str:
+    """Deduplicate UI lines and strip noisy Windows taskbar or browser tab-bar clutter."""
+    clean_title = re.sub(
+        r"\s*[-–—]\s*(?:Google Chrome|Microsoft Edge|Brave|Mozilla Firefox|Opera)\s*$",
+        "",
+        window_title.strip(),
+        flags=re.IGNORECASE,
+    ).strip().lower()
+
+    cleaned_lines: list[str] = []
+    for raw in lines:
+        line = _TASKBAR_NOISE_RE.sub("", raw).strip()
+        line = " ".join(line.split())
+        if not line or len(line) <= 1:
+            continue
+        lower = line.lower()
+        if is_browser:
+            if lower in _BROWSER_CHROME_NOISE:
+                continue
+            if lower.endswith((" - google chrome", " - microsoft edge", " - brave", " - mozilla firefox")):
+                continue
+            if clean_title and lower == clean_title and len(cleaned_lines) > 0:
+                continue
+        cleaned_lines.append(line)
+    return "\n".join(dict.fromkeys(cleaned_lines))
 
 
 def normalize_source_metadata(
@@ -89,19 +226,26 @@ def normalize_source_metadata(
     ui_text: str = "",
 ) -> tuple[str | None, str | None]:
     """Derive normalized ``(source_uri, source_locator)`` from URI, title, and UI text."""
-    source_uri = raw_uri.strip() if raw_uri and raw_uri.strip() else None
+    source_uri: str | None = None
+    if raw_uri and raw_uri.strip():
+        cleaned_raw = raw_uri.strip()
+        source_uri = normalize_browser_url(cleaned_raw)
+        if source_uri is None and not cleaned_raw.lower().startswith(_IGNORED_BROWSER_SCHEMES):
+            if "://" in cleaned_raw:
+                source_uri = cleaned_raw
+
     combined = f"{window_title}\n{ui_text}"
 
-    if source_uri is None:
+    if source_uri is None and not (
+        raw_uri and raw_uri.strip().lower().startswith(_IGNORED_BROWSER_SCHEMES)
+    ):
         url_match = _URL_IN_TEXT_RE.search(combined)
         if url_match:
-            source_uri = url_match.group(0)
+            source_uri = normalize_browser_url(url_match.group(0))
         else:
             path_match = _WIN_PATH_RE.search(combined)
             if path_match:
                 source_uri = _path_to_file_uri(path_match.group(1))
-    elif re.match(r"^[A-Za-z]:\\", source_uri):
-        source_uri = _path_to_file_uri(source_uri)
 
     locator: str | None = None
     if source_uri:
@@ -132,18 +276,49 @@ class WindowsUIAProvider:
         self.max_controls = max_controls
 
     def inspect_foreground(self) -> UIAContext:
+        fg_hwnd = self._get_foreground_hwnd()
+        win32_title = self._get_window_title_win32(fg_hwnd) if fg_hwnd else ""
+        win32_app = self._resolve_process_name(hwnd=fg_hwnd) if fg_hwnd else "unknown"
+
         try:
             import uiautomation as auto  # type: ignore[import-not-found]
         except Exception:
-            return UIAContext(app_name="unknown", window_title="", ui_text="")
+            source_uri, source_locator = normalize_source_metadata(win32_title)
+            return UIAContext(
+                app_name=win32_app,
+                window_title=win32_title,
+                source_uri=source_uri,
+                source_locator=source_locator,
+                ui_text="",
+            )
 
         try:
-            win = auto.GetForegroundControl()
+            win = None
+            if fg_hwnd:
+                try:
+                    win = auto.ControlFromHandle(fg_hwnd)
+                except Exception:
+                    win = None
             if win is None:
-                return UIAContext(app_name="unknown", window_title="", ui_text="")
+                win = auto.GetForegroundControl()
+            if win is None:
+                source_uri, source_locator = normalize_source_metadata(win32_title)
+                return UIAContext(
+                    app_name=win32_app,
+                    window_title=win32_title,
+                    source_uri=source_uri,
+                    source_locator=source_locator,
+                    url_layer="layer3_text" if source_uri else "none",
+                    ui_text="",
+                )
 
-            window_title = win.Name or ""
-            app_name = self._resolve_process_name(win.ProcessId)
+            window_title = win.Name or win32_title
+            uia_hwnd = getattr(win, "NativeWindowHandle", None) or fg_hwnd
+            uia_pid = getattr(win, "ProcessId", None)
+            app_name = self._resolve_process_name(uia_pid, hwnd=uia_hwnd)
+            if app_name == "unknown" and win32_app != "unknown":
+                app_name = win32_app
+
             rect = win.BoundingRectangle
             bounds = (
                 (int(rect.left), int(rect.top), int(rect.right), int(rect.bottom))
@@ -151,51 +326,365 @@ class WindowsUIAProvider:
                 else None
             )
 
-            texts: list[str] = []
+            is_browser = app_name.strip().lower() in _BROWSER_APPS or any(
+                kw in window_title.lower()
+                for kw in ("google chrome", "microsoft edge", "brave", "firefox", "opera")
+            )
+
             raw_uri: str | None = None
+            url_layer = "none"
+            if is_browser:
+                raw_uri, url_layer = self._extract_browser_url_layers_1_2(win, auto)
+
+            doc_texts: list[str] = []
+            other_texts: list[str] = []
             visited = 0
             for ctrl, _depth in auto.WalkTree(
                 win,
                 getChildren=lambda c: c.GetChildren(),
                 includeTop=False,
-                maxDepth=6,
+                maxDepth=10 if is_browser else 6,
             ):
                 visited += 1
-                if visited > self.max_controls:
+                if visited > (max(self.max_controls, 140) if is_browser else self.max_controls):
                     break
+                ctrl_type = getattr(ctrl, "ControlTypeName", "") or ""
+                if is_browser and ctrl_type in {"TabControl", "TabItemControl", "TitleBarControl", "MenuBarControl"}:
+                    continue
+
+                if raw_uri is None and self._is_address_bar_control(ctrl):
+                    val = self._read_value_pattern(ctrl)
+                    norm_val = normalize_browser_url(val)
+                    if norm_val:
+                        raw_uri = norm_val
+                        url_layer = "layer2_omnibox"
+
                 name = (getattr(ctrl, "Name", "") or "").strip()
                 if name and len(name) > 1:
-                    texts.append(name)
-                if raw_uri is None and getattr(ctrl, "ControlTypeName", "") == "EditControl":
-                    try:
-                        val = ctrl.GetValuePattern().Value
-                        if val and ("." in val or "://" in val):
-                            raw_uri = val
-                    except Exception:
-                        pass
+                    if is_browser and ctrl_type == "ButtonControl":
+                        continue
+                    if ctrl_type in {"DocumentControl", "TextControl", "GroupControl", "EditControl"}:
+                        doc_texts.append(name)
+                    else:
+                        other_texts.append(name)
 
-            ui_text = "\n".join(dict.fromkeys(texts))
+            ui_text = clean_ui_text_lines(
+                doc_texts + other_texts,
+                is_browser=is_browser,
+                window_title=window_title,
+            )
+
+            if raw_uri is None and is_browser:
+                fallback_url = extract_url_from_text_fallback(f"{ui_text}\n{window_title}")
+                if fallback_url:
+                    raw_uri = fallback_url
+                    url_layer = "layer3_text"
+
             source_uri, source_locator = normalize_source_metadata(
                 window_title, raw_uri=raw_uri, ui_text=ui_text
             )
+            if source_uri and url_layer == "none":
+                url_layer = "layer3_text"
+
             return UIAContext(
                 app_name=app_name,
                 window_title=window_title,
                 source_uri=source_uri,
                 source_locator=source_locator,
+                url_layer=url_layer,
                 ui_text=ui_text,
                 window_bounds=bounds,
             )
         except Exception:
-            return UIAContext(app_name="unknown", window_title="", ui_text="")
+            source_uri, source_locator = normalize_source_metadata(win32_title)
+            return UIAContext(
+                app_name=win32_app,
+                window_title=win32_title,
+                source_uri=source_uri,
+                source_locator=source_locator,
+                url_layer="layer3_text" if source_uri else "none",
+                ui_text="",
+            )
 
     @staticmethod
-    def _resolve_process_name(pid: int | None) -> str:
-        if not pid:
-            return "unknown"
+    def _read_value_pattern(ctrl: object) -> str | None:
         try:
-            import psutil
-
-            return psutil.Process(pid).name()
+            val = ctrl.GetValuePattern().Value  # type: ignore[attr-defined]
+            if isinstance(val, str) and val.strip():
+                return val.strip()
         except Exception:
-            return "unknown"
+            pass
+        try:
+            legacy_val = ctrl.GetLegacyIAccessiblePattern().Value  # type: ignore[attr-defined]
+            if isinstance(legacy_val, str) and legacy_val.strip():
+                return legacy_val.strip()
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
+    def _is_address_bar_control(ctrl: object) -> bool:
+        ctrl_type = getattr(ctrl, "ControlTypeName", "")
+        name_lower = (getattr(ctrl, "Name", "") or "").strip().lower()
+        auto_id = (getattr(ctrl, "AutomationId", "") or "").strip()
+        if auto_id == "view_1012":
+            return True
+        if ctrl_type in {"EditControl", "DocumentControl"} and any(
+            bar.lower() in name_lower for bar in _ADDRESS_BAR_NAMES
+        ):
+            return True
+        return ctrl_type == "EditControl"
+
+    @classmethod
+    def _extract_layer1_document_url(cls, win: object, auto_mod: object | None = None) -> str | None:
+        """Layer 1: Check active DocumentControl (up to depth 12) for http(s) URL via ValuePattern."""
+        try:
+            doc_ctrl = win.DocumentControl(searchDepth=12)  # type: ignore[attr-defined]
+            if doc_ctrl is not None and doc_ctrl.Exists(0.1, 0.02):
+                val = cls._read_value_pattern(doc_ctrl)
+                if val and val.lower().startswith(("http://", "https://")):
+                    norm = normalize_browser_url(val)
+                    if norm:
+                        return norm
+        except Exception:
+            pass
+
+        if auto_mod is not None:
+            try:
+                visited = 0
+                for ctrl, _depth in auto_mod.WalkTree(  # type: ignore[attr-defined]
+                    win,
+                    getChildren=lambda c: c.GetChildren(),
+                    includeTop=False,
+                    maxDepth=12,
+                ):
+                    visited += 1
+                    if visited > 120:
+                        break
+                    if getattr(ctrl, "ControlTypeName", "") == "DocumentControl":
+                        val = cls._read_value_pattern(ctrl)
+                        if val and val.lower().startswith(("http://", "https://")):
+                            norm = normalize_browser_url(val)
+                            if norm:
+                                return norm
+            except Exception:
+                pass
+        return None
+
+    @classmethod
+    def _extract_layer2_omnibox_url(cls, win: object, auto_mod: object | None = None) -> str | None:
+        """Layer 2: Deep UIA Omnibox search up to searchDepth=16 for EditControl address bar."""
+        for bar_name in _ADDRESS_BAR_NAMES:
+            try:
+                edit_ctrl = win.EditControl(searchDepth=16, Name=bar_name)  # type: ignore[attr-defined]
+                if edit_ctrl is not None and edit_ctrl.Exists(0.1, 0.02):
+                    norm = normalize_browser_url(cls._read_value_pattern(edit_ctrl))
+                    if norm:
+                        return norm
+            except Exception:
+                continue
+
+        try:
+            edit_ctrl = win.EditControl(searchDepth=16, AutomationId="view_1012")  # type: ignore[attr-defined]
+            if edit_ctrl is not None and edit_ctrl.Exists(0.1, 0.02):
+                norm = normalize_browser_url(cls._read_value_pattern(edit_ctrl))
+                if norm:
+                    return norm
+        except Exception:
+            pass
+
+        if auto_mod is not None:
+            try:
+                visited = 0
+                for ctrl, _depth in auto_mod.WalkTree(  # type: ignore[attr-defined]
+                    win,
+                    getChildren=lambda c: c.GetChildren(),
+                    includeTop=False,
+                    maxDepth=16,
+                ):
+                    visited += 1
+                    if visited > 220:
+                        break
+                    if getattr(ctrl, "ControlTypeName", "") != "EditControl":
+                        continue
+                    name_lower = (getattr(ctrl, "Name", "") or "").strip().lower()
+                    auto_id = (getattr(ctrl, "AutomationId", "") or "").strip()
+                    val = cls._read_value_pattern(ctrl)
+                    if not val:
+                        continue
+                    if (
+                        any(tok in name_lower for tok in ("address", "search", "url"))
+                        or auto_id in {"view_1012", "urlbar-input"}
+                        or _looks_like_url_or_domain(val)
+                    ):
+                        norm = normalize_browser_url(val)
+                        if norm:
+                            return norm
+            except Exception:
+                pass
+        return None
+
+    @classmethod
+    def _extract_browser_url_layers_1_2(
+        cls,
+        win: object,
+        auto_mod: object | None = None,
+    ) -> tuple[str | None, str]:
+        """Run Layer 1 (DocumentControl) then Layer 2 (Omnibox EditControl)."""
+        doc_url = cls._extract_layer1_document_url(win, auto_mod=auto_mod)
+        if doc_url:
+            return doc_url, "layer1_document"
+        omni_url = cls._extract_layer2_omnibox_url(win, auto_mod=auto_mod)
+        if omni_url:
+            return omni_url, "layer2_omnibox"
+        return None, "none"
+
+    @classmethod
+    def _extract_browser_address_bar_url(cls, win: object) -> str | None:
+        url, _layer = cls._extract_browser_url_layers_1_2(win, auto_mod=None)
+        return url
+
+    @staticmethod
+    def _get_foreground_hwnd() -> int | None:
+        if sys.platform != "win32":
+            return None
+        try:
+            user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+            user32.GetForegroundWindow.restype = ctypes.c_void_p
+            hwnd = user32.GetForegroundWindow()
+            return int(hwnd) if hwnd else None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _get_window_title_win32(hwnd: int | None) -> str:
+        if sys.platform != "win32" or not hwnd:
+            return ""
+        try:
+            user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+            user32.GetWindowTextLengthW.argtypes = [ctypes.c_void_p]
+            user32.GetWindowTextLengthW.restype = ctypes.c_int
+            user32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+            user32.GetWindowTextW.restype = ctypes.c_int
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return ""
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            return buf.value.strip()
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _resolve_pid_from_hwnd(hwnd: int | None = None) -> int | None:
+        if sys.platform != "win32":
+            return None
+        try:
+            user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+            user32.GetForegroundWindow.restype = ctypes.c_void_p
+            user32.GetWindowThreadProcessId.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_ulong),
+            ]
+            target_hwnd = hwnd or user32.GetForegroundWindow()
+            if not target_hwnd:
+                return None
+            pid = ctypes.c_ulong(0)
+            user32.GetWindowThreadProcessId(target_hwnd, ctypes.byref(pid))
+            return int(pid.value) if pid.value else None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _query_process_name_win32(pid: int) -> str | None:
+        if sys.platform != "win32" or not pid:
+            return None
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        try:
+            kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            kernel32.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_bool, ctypes.c_ulong]
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.QueryFullProcessImageNameW.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_ulong,
+                ctypes.c_wchar_p,
+                ctypes.POINTER(ctypes.c_ulong),
+            ]
+            kernel32.QueryFullProcessImageNameW.restype = ctypes.c_bool
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel32.CloseHandle.restype = ctypes.c_bool
+
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+            if not handle:
+                return None
+            try:
+                buf_len = ctypes.c_ulong(512)
+                buf = ctypes.create_unicode_buffer(buf_len.value)
+                ok = kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(buf_len))
+                if ok and buf.value:
+                    return Path(buf.value).name.strip().lower()
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return None
+        return None
+
+    @classmethod
+    def _resolve_uwp_child_process_name(cls, hwnd: int, host_pid: int | None) -> str | None:
+        if sys.platform != "win32" or not hwnd:
+            return None
+        try:
+            user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+            enum_proc_type = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+            user32.EnumChildWindows.argtypes = [ctypes.c_void_p, enum_proc_type, ctypes.c_void_p]
+            user32.EnumChildWindows.restype = ctypes.c_bool
+
+            found: list[str] = []
+
+            def _cb(child_hwnd: int, _lparam: int) -> bool:
+                child_pid = cls._resolve_pid_from_hwnd(child_hwnd)
+                if child_pid and child_pid != host_pid:
+                    name = cls._query_process_name_win32(child_pid)
+                    if not name:
+                        try:
+                            import psutil
+
+                            name = psutil.Process(child_pid).name().strip().lower()
+                        except Exception:
+                            name = None
+                    if name and name != "applicationframehost.exe":
+                        found.append(name)
+                        return False
+                return True
+
+            user32.EnumChildWindows(hwnd, enum_proc_type(_cb), 0)
+            return found[0] if found else None
+        except Exception:
+            return None
+
+    @classmethod
+    def _resolve_process_name(cls, pid: int | None = None, hwnd: int | None = None) -> str:
+        target_hwnd = hwnd or cls._get_foreground_hwnd()
+        hwnd_pid = cls._resolve_pid_from_hwnd(target_hwnd) if target_hwnd else None
+        candidates = [p for p in (hwnd_pid, pid) if p]
+
+        for candidate_pid in dict.fromkeys(candidates):
+            win32_name = cls._query_process_name_win32(candidate_pid)
+            if win32_name == "applicationframehost.exe" and target_hwnd:
+                uwp_name = cls._resolve_uwp_child_process_name(target_hwnd, candidate_pid)
+                if uwp_name:
+                    return uwp_name
+            if win32_name:
+                return win32_name
+
+        for candidate_pid in dict.fromkeys(candidates):
+            try:
+                import psutil
+
+                name = psutil.Process(candidate_pid).name().strip().lower()
+                if name:
+                    return name
+            except Exception:
+                pass
+
+        return "unknown"

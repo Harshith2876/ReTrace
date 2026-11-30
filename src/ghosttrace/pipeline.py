@@ -18,7 +18,11 @@ from ghosttrace.capture.phash import SettleDebouncer, compute_phash
 from ghosttrace.capture.ram_capture import FrameProvider, MssFrameProvider
 from ghosttrace.config import GhostTraceConfig, load_config
 from ghosttrace.extractors.ocr_router import OCRProvider, WinOCRProvider, run_conditional_ocr
-from ghosttrace.extractors.uia_windows import UIAProvider, WindowsUIAProvider
+from ghosttrace.extractors.uia_windows import (
+    UIAProvider,
+    WindowsUIAProvider,
+    extract_url_from_text_fallback,
+)
 from ghosttrace.extractors.vlm_runner import (
     NullVisionExtractor,
     VisionExtractor,
@@ -45,6 +49,9 @@ class TickResult(BaseModel):
 
     status: TickStatus
     reason: str
+    app_name: str = ""
+    window_title: str = ""
+    source_uri: str | None = None
     capture_id: str | None = None
     session_id: str | None = None
     chunk_count: int = 0
@@ -53,6 +60,85 @@ class TickResult(BaseModel):
     vlm_ran: bool = False
     phash_hex: str | None = None
     frame_wiped: bool = True
+
+
+_APP_FRIENDLY_ALIASES: dict[str, str] = {
+    "google chrome": "chrome.exe",
+    "microsoft edge": "msedge.exe",
+    "brave browser": "brave.exe",
+    "visual studio code": "code.exe",
+    "vs code": "code.exe",
+    "vscode": "code.exe",
+    "windows terminal": "windowsterminal.exe",
+    "powershell": "powershell.exe",
+    "adobe acrobat": "acrobat.exe",
+    "microsoft powerpoint": "powerpnt.exe",
+    "powerpoint": "powerpnt.exe",
+}
+
+
+def _app_name_variants(name: str) -> set[str]:
+    """Return normalized executable and friendly-name variants for case-insensitive matching."""
+    lower = name.strip().lower()
+    if not lower:
+        return set()
+    variants = {lower}
+    if lower in _APP_FRIENDLY_ALIASES:
+        alias = _APP_FRIENDLY_ALIASES[lower]
+        variants.add(alias)
+        variants.add(alias.removesuffix(".exe"))
+    if lower.endswith(".exe"):
+        stem = lower[:-4]
+        variants.add(stem)
+    else:
+        variants.add(f"{lower}.exe")
+    no_space = lower.replace(" ", "")
+    variants.add(no_space)
+    if no_space.endswith(".exe"):
+        variants.add(no_space[:-4])
+    return {v for v in variants if v}
+
+
+_TITLE_APP_CUES: tuple[tuple[str, str], ...] = (
+    ("google chrome", "chrome.exe"),
+    ("microsoft edge", "msedge.exe"),
+    ("brave", "brave.exe"),
+    ("visual studio code", "code.exe"),
+    ("windows terminal", "windowsterminal.exe"),
+    ("windows powershell", "powershell.exe"),
+    ("powershell", "powershell.exe"),
+    ("command prompt", "cmd.exe"),
+    ("adobe acrobat", "acrobat.exe"),
+    ("powerpoint", "powerpnt.exe"),
+)
+
+
+def _is_own_spotlight_window(window_title: str) -> bool:
+    title_lower = window_title.strip().lower()
+    return title_lower in {"ghosttrace", "ghosttrace recall"} or title_lower.startswith(
+        "ghosttrace spotlight"
+    )
+
+
+def _is_desktop_shell_window(app_name: str, window_title: str) -> bool:
+    app_lower = (app_name or "").strip().lower()
+    title_clean = (window_title or "").strip()
+    title_lower = title_clean.lower()
+    if title_lower in {"program manager", "task switching"}:
+        return True
+    if app_lower == "explorer.exe" and not title_clean:
+        return True
+    return False
+
+
+def _title_matches_allowlist(window_title: str, allowed_variants: set[str]) -> bool:
+    title_lower = window_title.strip().lower()
+    if not title_lower or not allowed_variants:
+        return False
+    for cue, exe_name in _TITLE_APP_CUES:
+        if cue in title_lower and (_app_name_variants(exe_name) & allowed_variants):
+            return True
+    return any(len(v) >= 4 and not v.endswith(".exe") and v in title_lower for v in allowed_variants)
 
 
 class IngestionPipeline:
@@ -107,36 +193,63 @@ class IngestionPipeline:
         try:
             uia = self.uia_provider.inspect_foreground()
 
+            if _is_own_spotlight_window(uia.window_title):
+                return TickResult(
+                    status="filtered_app",
+                    reason="Skipped frame: GhostTrace Spotlight popup window.",
+                    app_name=uia.app_name,
+                    window_title=uia.window_title,
+                    frame_wiped=True,
+                )
+
+            if _is_desktop_shell_window(uia.app_name, uia.window_title):
+                return TickResult(
+                    status="filtered_app",
+                    reason="Skipped frame: desktop shell idle window.",
+                    app_name=uia.app_name,
+                    window_title=uia.window_title,
+                    frame_wiped=True,
+                )
+
             # Stage 0: App allowlist check (empty list captures all apps)
-            allowed_set = {
-                app.strip().lower()
-                for app in self.config.capture.allowed_apps
-                if app.strip()
-            }
-            if allowed_set and uia.app_name.strip().lower() not in allowed_set:
+            allowed_variants: set[str] = set()
+            for app in self.config.capture.allowed_apps:
+                allowed_variants.update(_app_name_variants(app))
+            app_variants = _app_name_variants(uia.app_name)
+            title_allowed = (
+                uia.app_name.strip().lower() == "unknown"
+                and _title_matches_allowlist(uia.window_title, allowed_variants)
+            )
+            if allowed_variants and not (app_variants & allowed_variants) and not title_allowed:
                 return TickResult(
                     status="filtered_app",
                     reason=f"Skipped frame: app '{uia.app_name}' is not in allowed_apps.",
+                    app_name=uia.app_name,
+                    window_title=uia.window_title,
                     frame_wiped=True,
                 )
 
             # Stage 1: Fullscreen, active media/video, and idle/lock filter
-            media_res = evaluate_media_filter(
-                uia.app_name,
-                uia.window_title,
-                uia.source_uri,
-                is_fullscreen=uia.is_fullscreen,
-                window_bounds=uia.window_bounds,
-                screen_size=uia.screen_size,
-                is_idle_or_locked=is_idle_or_locked,
-                config=self.config.capture,
-            )
-            if not media_res.allowed:
-                return TickResult(
-                    status="filtered_media",
-                    reason=media_res.reason,
-                    frame_wiped=True,
+            if not self.config.capture.bypass_media_filter:
+                media_res = evaluate_media_filter(
+                    uia.app_name,
+                    uia.window_title,
+                    uia.source_uri,
+                    is_fullscreen=uia.is_fullscreen,
+                    window_bounds=uia.window_bounds,
+                    screen_size=uia.screen_size,
+                    is_idle_or_locked=is_idle_or_locked,
+                    config=self.config.capture,
                 )
+                if not media_res.allowed:
+                    return TickResult(
+                        status="filtered_media",
+                        reason=media_res.reason,
+                        app_name=uia.app_name,
+                        window_title=uia.window_title,
+                        source_uri=uia.source_uri,
+                        frame_wiped=True,
+                    )
 
             # Stage 2: Perceptual hash + settle debounce + rate limit
             power: PowerStatus = get_power_status(
@@ -155,6 +268,8 @@ class IngestionPipeline:
                 return TickResult(
                     status="debounced",
                     reason=debounce_res.reason,
+                    app_name=uia.app_name,
+                    window_title=uia.window_title,
                     phash_hex=phash_hex,
                     frame_wiped=True,
                 )
@@ -186,26 +301,30 @@ class IngestionPipeline:
 
         # Stage 3: Privacy Gate evaluation
         vlm_summary = vlm_payload.visual_summary if vlm_payload is not None else ""
-        combined_text = "\n".join(
-            part for part in (uia.ui_text, ocr_text, vlm_summary) if part and part.strip()
-        )
-        privacy_res = evaluate_privacy(
-            uia.app_name,
-            uia.window_title,
-            uia.source_uri,
-            combined_text,
-            vlm_privacy_risk=vlm_payload.privacy_risk if vlm_payload is not None else "none",
-            config=self.config.privacy,
-        )
-        if not privacy_res.allowed:
-            return TickResult(
-                status="dropped_privacy",
-                reason=privacy_res.reason,
-                ocr_ran=ocr_ran,
-                vlm_ran=vlm_ran,
-                phash_hex=phash_hex,
-                frame_wiped=frame.wiped,
+        if not self.config.privacy.bypass_privacy_gate:
+            combined_text = "\n".join(
+                part for part in (uia.ui_text, ocr_text, vlm_summary) if part and part.strip()
             )
+            privacy_res = evaluate_privacy(
+                uia.app_name,
+                uia.window_title,
+                uia.source_uri,
+                combined_text,
+                vlm_privacy_risk=vlm_payload.privacy_risk if vlm_payload is not None else "none",
+                config=self.config.privacy,
+            )
+            if not privacy_res.allowed:
+                return TickResult(
+                    status="dropped_privacy",
+                    reason=privacy_res.reason,
+                    app_name=uia.app_name,
+                    window_title=uia.window_title,
+                    source_uri=uia.source_uri,
+                    ocr_ran=ocr_ran,
+                    vlm_ran=vlm_ran,
+                    phash_hex=phash_hex,
+                    frame_wiped=frame.wiped,
+                )
 
         route_parts = ["uia"]
         if ocr_ran:
@@ -231,6 +350,16 @@ class IngestionPipeline:
             if vlm_payload is not None
             else None
         )
+        # Layer 3 OCR URL fallback when browser UIA missed source_uri
+        resolved_source_uri = uia.source_uri
+        if (
+            resolved_source_uri is None
+            and ocr_text
+            and uia.app_name.strip().lower()
+            in {"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe"}
+        ):
+            resolved_source_uri = extract_url_from_text_fallback(ocr_text)
+
         capture = CaptureRecord(
             capture_id=f"cap_{uuid.uuid4().hex[:16]}",
             session_id=session.session_id,
@@ -238,17 +367,26 @@ class IngestionPipeline:
             phash_hex=phash_hex,
             app_name=uia.app_name,
             window_title=uia.window_title,
-            source_uri=uia.source_uri,
+            source_uri=resolved_source_uri,
             source_locator=uia.source_locator,
             extraction_route=extraction_route,
             structured_json=structured_json,
             session_topic_snap=session.session_topic,
         )
 
+        header_parts = [p.strip() for p in (uia.app_name, uia.window_title) if p and p.strip()]
+        header_line = " | ".join(header_parts)
+        if uia.ui_text and uia.ui_text.strip():
+            effective_ui_text: str | None = (
+                f"{uia.ui_text}\n{header_line}" if header_line else uia.ui_text
+            )
+        else:
+            effective_ui_text = header_line or None
+
         index_res = self.indexer.index_capture(
             capture,
             visual_summary=vlm_payload.visual_summary if vlm_payload is not None else None,
-            ui_text=uia.ui_text or None,
+            ui_text=effective_ui_text,
             ocr_text=ocr_text or None,
             topic=session.session_topic,
         )
@@ -256,6 +394,9 @@ class IngestionPipeline:
             return TickResult(
                 status="skipped_duplicate",
                 reason=index_res.skipped_reason or "Skipped duplicate capture.",
+                app_name=uia.app_name,
+                window_title=uia.window_title,
+                source_uri=resolved_source_uri,
                 session_id=session.session_id,
                 extraction_route=extraction_route,
                 ocr_ran=ocr_ran,
@@ -267,6 +408,9 @@ class IngestionPipeline:
         return TickResult(
             status="indexed",
             reason="Capture extracted, privacy-cleared, and indexed.",
+            app_name=uia.app_name,
+            window_title=uia.window_title,
+            source_uri=resolved_source_uri,
             capture_id=index_res.capture_id,
             session_id=session.session_id,
             chunk_count=index_res.chunk_count,

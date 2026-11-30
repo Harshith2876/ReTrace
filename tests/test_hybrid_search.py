@@ -189,3 +189,58 @@ def test_rrf_fusion_boosts_dual_match_and_temporal_expansion(tmp_path) -> None:
         assert hits_unexpanded[0].next_capture is None
     finally:
         conn.close()
+
+
+def test_deduplication_and_weak_match_filtering(tmp_path) -> None:
+    conn = init_db(tmp_path / "dedup_recall.sqlite3")
+    try:
+        tracker = SessionTracker(conn)
+        indexer = CaptureIndexer(conn, config=IndexingConfig(embedding_dim=64))
+        t0 = 1_700_000_000_000
+        sess = tracker.get_or_create_session("chrome.exe", "Myntra Shirt", t0)
+
+        # Two captures of the exact same (window_title, source_uri)
+        for i in range(2):
+            indexer.index_capture(
+                CaptureRecord(
+                    capture_id=f"cap_dup_{i}",
+                    session_id=sess.session_id,
+                    captured_at_ms=t0 + i * 2_000,
+                    app_name="chrome.exe",
+                    window_title="Roadster Casual Shirt - Myntra",
+                    source_uri="https://www.myntra.com/shirts/roadster/123",
+                    extraction_route="uia",
+                ),
+                ui_text=f"Roadster Men Navy Blue Checked Casual Shirt variant {i}",
+                skip_duplicates=False,
+            )
+
+        # One distinct page
+        indexer.index_capture(
+            CaptureRecord(
+                capture_id="cap_other",
+                session_id=sess.session_id,
+                captured_at_ms=t0 + 5_000,
+                app_name="chrome.exe",
+                window_title="Roadster Jeans - Myntra",
+                source_uri="https://www.myntra.com/jeans/roadster/456",
+                extraction_route="uia",
+            ),
+            ui_text="Roadster Men Blue Denim Jeans",
+            skip_duplicates=False,
+        )
+
+        searcher = HybridSearcher(
+            conn,
+            embedder=indexer.embedder,
+            config=RecallConfig(min_semantic_score=0.28),
+        )
+        hits = searcher.search("Roadster")
+        # Duplicate (window_title, source_uri) collapses to 1 hit, plus 1 distinct page = 2 hits
+        assert len(hits) == 2
+        assert hits[0].match_quality == "exact"
+
+        # Query with zero keyword overlap and low cosine similarity returns empty instead of weak noise
+        assert searcher.search("zzzzunlikelyunrelatedtoken999") == []
+    finally:
+        conn.close()

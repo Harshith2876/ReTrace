@@ -5,16 +5,9 @@ db_path = "data/ghosttrace.sqlite3"
 settle_debounce_ms = 1800
 max_extractions_per_min = 12
 # Empty list captures all apps; non-empty restricts capture to listed process names.
-allowed_apps = [
-    "chrome.exe",
-    "msedge.exe",
-    "brave.exe",
-    "code.exe",
-    "windowsterminal.exe",
-    "powershell.exe",
-    "acrobat.exe",
-    "powerpnt.exe",
-]
+allowed_apps = []
+# Temporarily bypass media/fullscreen filter during open testing (set false to re-enable).
+bypass_media_filter = true
 phash_min_change_bits = 4
 phash_rapid_motion_bits = 16
 low_battery_percent = 20
@@ -141,8 +134,11 @@ rrf_k = 60
 bm25_top_k = 20
 vector_top_k = 20
 default_limit = 10
+min_semantic_score = 0.28
 
 [privacy]
+# Temporarily bypass privacy gate during open testing (set false to re-enable).
+bypass_privacy_gate = true
 blocked_window_keywords = [
     "incognito",
     "inprivate",

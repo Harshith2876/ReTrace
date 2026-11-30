@@ -200,6 +200,8 @@ def test_end_to_end_pipeline_indexes_and_drops_sensitive_frames(tmp_path) -> Non
     try:
         cfg = load_config(db_path_override=db_path)
         cfg.vlm.vlm_enabled = True
+        cfg.capture.bypass_media_filter = False
+        cfg.privacy.bypass_privacy_gate = False
 
         # Frame 1: Figma architecture diagram (passes Stage 1/2, runs OCR+VLM, indexed)
         base_frame = _make_solid_frame(60, 0)

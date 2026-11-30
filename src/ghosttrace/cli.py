@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Sequence
 
 from ghosttrace.config import GhostTraceConfig, load_config
-from ghosttrace.daemon import CaptureDaemon
+from ghosttrace.daemon import CaptureDaemon, _windows_com_context
+from ghosttrace.extractors.uia_windows import WindowsUIAProvider
+from ghosttrace.pipeline import TickResult
 from ghosttrace.recall.hybrid_search import HybridSearcher
 from ghosttrace.recall.source_jump import resolve_jump_target
 from ghosttrace.storage.db import init_db
@@ -161,6 +165,48 @@ def cmd_purge(
         conn.close()
 
 
+def _make_live_tick_logger(skip_interval_s: float = 5.0):
+    """Create a thread-safe live status printer for ``ghosttrace run`` (never logs body text)."""
+    lock = threading.Lock()
+    last_skip_ts = 0.0
+    last_skip_key: tuple[str, str] | None = None
+
+    def _on_tick(result: TickResult) -> None:
+        nonlocal last_skip_ts, last_skip_key
+        app = result.app_name or "unknown"
+        if result.status == "indexed":
+            safe_title = " ".join((result.window_title or "").split())
+            if len(safe_title) > 60:
+                safe_title = safe_title[:57] + "..."
+            url_label = result.source_uri or "none"
+            if len(url_label) > 80:
+                url_label = url_label[:77] + "..."
+            print(
+                f"[CAPTURED] app={app} title={safe_title!r} url={url_label} chunks={result.chunk_count}",
+                flush=True,
+            )
+            return
+
+        now = time.monotonic()
+        key = (result.status, app)
+        with lock:
+            elapsed = now - last_skip_ts
+            if elapsed < skip_interval_s and (key == last_skip_key or elapsed < 1.5):
+                return
+            last_skip_ts = now
+            last_skip_key = key
+
+        safe_reason = " ".join((result.reason or result.status).split())
+        if len(safe_reason) > 80:
+            safe_reason = safe_reason[:77] + "..."
+        print(
+            f"[SKIPPED] reason={result.status} ({safe_reason}) app={app}",
+            flush=True,
+        )
+
+    return _on_tick
+
+
 def cmd_run(
     *,
     db_path: str | Path,
@@ -174,6 +220,7 @@ def cmd_run(
         db_path,
         config=config,
         poll_interval_s=max(0.05, poll_ms / 1000.0),
+        on_tick=_make_live_tick_logger(),
     )
     daemon.start()
     try:
@@ -182,7 +229,12 @@ def cmd_run(
             config=config.recall,
             indexing_config=config.indexing,
         )
-        controller = SpotlightController(searcher, config=config.recall)
+        scope_label = (
+            "Scanning all apps"
+            if not config.capture.allowed_apps
+            else f"Filtering {len(config.capture.allowed_apps)} app(s)"
+        )
+        controller = SpotlightController(searcher, config=config.recall, scope_label=scope_label)
         app = SpotlightPopupApp(
             controller,
             hotkey=config.recall.hotkey,
@@ -198,6 +250,22 @@ def cmd_run(
     finally:
         daemon.stop()
         ui_conn.close()
+    return 0
+
+
+def cmd_debug_url(*, delay_s: float = 3.0) -> int:
+    """Wait briefly, inspect foreground window via UIA, and print URL layer diagnostics."""
+    if delay_s > 0:
+        print(f"Switch to your browser window... inspecting in {delay_s:.1f}s", flush=True)
+        time.sleep(delay_s)
+    with _windows_com_context():
+        ctx = WindowsUIAProvider().inspect_foreground()
+    print(f"app_name:     {ctx.app_name}")
+    print(f"window_title: {ctx.window_title}")
+    print(f"url_layer:    {ctx.url_layer}")
+    print(f"source_uri:   {ctx.source_uri}")
+    if ctx.source_locator:
+        print(f"locator:      {ctx.source_locator}")
     return 0
 
 
@@ -235,6 +303,9 @@ def build_parser() -> argparse.ArgumentParser:
     purge_group.add_argument("--all", action="store_true", help="Delete all sessions/captures/chunks.")
     purge_group.add_argument("--capture-id", help="Delete a specific capture_id and its chunks.")
 
+    debug_p = sub.add_parser("debug-url", help="Inspect active foreground window and URL extraction layer.")
+    debug_p.add_argument("--delay", type=float, default=3.0, help="Delay in seconds before inspecting.")
+
     return parser
 
 
@@ -266,4 +337,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             purge_all=args.all,
             capture_id=args.capture_id,
         )
+    if args.command == "debug-url":
+        return cmd_debug_url(delay_s=args.delay)
     return 1

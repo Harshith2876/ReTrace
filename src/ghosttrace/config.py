@@ -24,18 +24,8 @@ class CaptureConfig(BaseModel):
 
     settle_debounce_ms: int = 1800
     max_extractions_per_min: int = 12
-    allowed_apps: list[str] = Field(
-        default_factory=lambda: [
-            "chrome.exe",
-            "msedge.exe",
-            "brave.exe",
-            "code.exe",
-            "windowsterminal.exe",
-            "powershell.exe",
-            "acrobat.exe",
-            "powerpnt.exe",
-        ]
-    )
+    allowed_apps: list[str] = Field(default_factory=list)
+    bypass_media_filter: bool = False
     phash_min_change_bits: int = 4
     phash_rapid_motion_bits: int = 16
     low_battery_percent: int = 20
@@ -191,11 +181,13 @@ class RecallConfig(BaseModel):
     bm25_top_k: int = 20
     vector_top_k: int = 20
     default_limit: int = 10
+    min_semantic_score: float = 0.28
 
 
 class PrivacyConfig(BaseModel):
     """Privacy gate blocklists and secret detection settings."""
 
+    bypass_privacy_gate: bool = False
     blocked_window_keywords: list[str] = Field(default_factory=list)
     blocked_domains: list[str] = Field(default_factory=list)
     secret_patterns: list[str] = Field(default_factory=list)

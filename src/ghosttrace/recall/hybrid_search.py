@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections import defaultdict
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -20,11 +21,22 @@ from ghosttrace.storage.indexer import (
 
 
 def _sanitize_fts_query(query: str) -> str:
-    """Convert a natural-language query into a safe FTS5 OR query."""
+    """Convert a natural-language query into a safe FTS5 prefix OR query."""
     tokens = re.findall(r"[A-Za-z0-9_]+", query)
     if not tokens:
         return ""
-    return " OR ".join(f'"{tok}"' for tok in tokens)
+    return " OR ".join(f'"{tok}"*' for tok in tokens)
+
+
+def clean_snippet(text: str, max_chars: int = 220) -> str:
+    """Collapse repeated whitespace/newlines and trim cleanly at word boundaries."""
+    collapsed = " ".join((text or "").split()).strip()
+    if len(collapsed) <= max_chars:
+        return collapsed
+    cutoff = collapsed.rfind(" ", 0, max_chars - 3)
+    if cutoff <= 0:
+        cutoff = max_chars - 3
+    return collapsed[:cutoff].rstrip(" ,;:-") + "..."
 
 
 class MatchedChunk(BaseModel):
@@ -44,6 +56,8 @@ class SearchHit(BaseModel):
 
     capture: CaptureRecord
     rrf_score: float
+    match_quality: Literal["exact", "semantic", "weak"] = "weak"
+    snippet: str = ""
     matched_chunks: list[MatchedChunk] = Field(default_factory=list)
     prev_capture: CaptureRecord | None = None
     next_capture: CaptureRecord | None = None
@@ -122,6 +136,50 @@ class HybridSearcher:
         scored.sort(key=lambda item: item[4], reverse=True)
         return scored[:limit]
 
+    def _like_search(
+        self,
+        query: str,
+        *,
+        limit: int,
+        include_deleted: bool = False,
+    ) -> list[tuple[str, str, ChunkType, str]]:
+        """Substring fallback across app_name, window_title, and chunk content_text."""
+        tokens = [tok.lower() for tok in re.findall(r"[A-Za-z0-9_]+", query) if tok]
+        if not tokens:
+            return []
+
+        deleted_filter = "" if include_deleted else "AND cap.is_deleted = 0"
+        clauses: list[str] = []
+        params: list[str] = []
+        for tok in tokens:
+            pat = f"%{tok}%"
+            clauses.append(
+                "(LOWER(cap.app_name) LIKE ? OR LOWER(cap.window_title) LIKE ? OR LOWER(c.content_text) LIKE ?)"
+            )
+            params.extend([pat, pat, pat])
+
+        where_tokens = " OR ".join(clauses)
+        rows = self.conn.execute(
+            f"""
+            SELECT
+                c.chunk_id,
+                c.capture_id,
+                c.chunk_type,
+                c.content_text
+            FROM chunks AS c
+            JOIN captures AS cap ON cap.capture_id = c.capture_id
+            WHERE ({where_tokens})
+            {deleted_filter}
+            ORDER BY cap.captured_at_ms DESC, c.chunk_index ASC
+            LIMIT ?
+            """,
+            (*params, limit),
+        ).fetchall()
+        return [
+            (row["chunk_id"], row["capture_id"], row["chunk_type"], row["content_text"])
+            for row in rows
+        ]
+
     def _fetch_capture(
         self,
         capture_id: str | None,
@@ -173,10 +231,16 @@ class HybridSearcher:
             limit=self.config.vector_top_k,
             include_deleted=include_deleted,
         )
+        like_rows = self._like_search(
+            cleaned,
+            limit=self.config.bm25_top_k,
+            include_deleted=include_deleted,
+        )
 
         chunk_meta: dict[str, dict] = {}
         bm25_ranks: dict[str, int] = {}
         vec_ranks: dict[str, int] = {}
+        like_ranks: dict[str, int] = {}
         vec_scores: dict[str, float] = {}
 
         for rank, row in enumerate(bm25_rows, start=1):
@@ -200,19 +264,40 @@ class HybridSearcher:
                 },
             )
 
+        for rank, (cid, cap_id, chunk_type, content_text) in enumerate(like_rows, start=1):
+            like_ranks[cid] = rank
+            chunk_meta.setdefault(
+                cid,
+                {
+                    "capture_id": cap_id,
+                    "chunk_type": chunk_type,
+                    "content_text": content_text,
+                },
+            )
+
         if not chunk_meta:
             return []
 
         capture_chunks: dict[str, list[MatchedChunk]] = defaultdict(list)
         capture_best_score: dict[str, float] = {}
+        capture_has_keyword: dict[str, bool] = defaultdict(bool)
+        capture_max_vec: dict[str, float] = defaultdict(float)
 
         for cid, meta in chunk_meta.items():
             r_bm25 = bm25_ranks.get(cid)
             r_vec = vec_ranks.get(cid)
+            r_like = like_ranks.get(cid)
+            v_score = vec_scores.get(cid)
             rrf_score = (1.0 / (k + r_bm25) if r_bm25 is not None else 0.0) + (
                 1.0 / (k + r_vec) if r_vec is not None else 0.0
             )
+            if r_bm25 is None and r_vec is None and r_like is not None:
+                rrf_score = 1.0 / (k + r_like)
             cap_id = meta["capture_id"]
+            if r_bm25 is not None or r_like is not None:
+                capture_has_keyword[cap_id] = True
+            if v_score is not None and v_score > capture_max_vec[cap_id]:
+                capture_max_vec[cap_id] = v_score
             capture_chunks[cap_id].append(
                 MatchedChunk(
                     chunk_id=cid,
@@ -220,7 +305,7 @@ class HybridSearcher:
                     content_text=meta["content_text"],
                     bm25_rank=r_bm25,
                     vector_rank=r_vec,
-                    vector_score=vec_scores.get(cid),
+                    vector_score=v_score,
                     rrf_score=rrf_score,
                 )
             )
@@ -231,13 +316,34 @@ class HybridSearcher:
             capture_best_score.keys(),
             key=lambda cid: capture_best_score[cid],
             reverse=True,
-        )[:top_limit]
+        )
 
         hits: list[SearchHit] = []
+        seen_pages: set[tuple[str, str]] = set()
         for cap_id in ranked_capture_ids:
+            if len(hits) >= top_limit:
+                break
+
+            has_kw = capture_has_keyword[cap_id]
+            max_vec = capture_max_vec[cap_id]
+            if has_kw:
+                quality: Literal["exact", "semantic", "weak"] = "exact"
+            elif max_vec >= self.config.min_semantic_score:
+                quality = "semantic"
+            else:
+                # Drop weak unrelated hits when there is zero keyword overlap and low cosine similarity.
+                continue
+
             capture = self._fetch_capture(cap_id, include_deleted=include_deleted)
             if capture is None:
                 continue
+
+            title_key = (capture.window_title or "").strip().lower()
+            uri_key = (capture.source_uri or "").strip().lower()
+            dedup_key = (title_key, uri_key) if (title_key or uri_key) else (capture.capture_id, "")
+            if dedup_key in seen_pages:
+                continue
+            seen_pages.add(dedup_key)
 
             chunks_sorted = sorted(
                 capture_chunks[cap_id],
@@ -256,10 +362,17 @@ class HybridSearcher:
                 else None
             )
 
+            snippet_text = (
+                clean_snippet(chunks_sorted[0].content_text)
+                if chunks_sorted
+                else clean_snippet(capture.window_title)
+            )
             hits.append(
                 SearchHit(
                     capture=capture,
                     rrf_score=capture_best_score[cap_id],
+                    match_quality=quality,
+                    snippet=snippet_text,
                     matched_chunks=chunks_sorted,
                     prev_capture=prev_cap,
                     next_capture=next_cap,

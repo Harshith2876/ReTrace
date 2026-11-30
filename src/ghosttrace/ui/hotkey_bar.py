@@ -1,18 +1,22 @@
-"""Dark-themed Spotlight popup bar with live Hybrid RAG search and global Alt+Space hotkey."""
+"""Screenpipe-inspired HiDPI Spotlight drawer & fullscreen memory workspace."""
 
 from __future__ import annotations
 
 import ctypes
+import re
+import signal
 import sys
 import threading
-from datetime import datetime
-from typing import Any, Callable
+from datetime import datetime, timedelta
+from typing import Any, Callable, Literal
+from urllib.parse import urlparse
 
 from pydantic import BaseModel
 
 from ghosttrace.config import RecallConfig, load_config
-from ghosttrace.recall.hybrid_search import HybridSearcher, SearchHit
+from ghosttrace.recall.hybrid_search import HybridSearcher, SearchHit, clean_snippet
 from ghosttrace.recall.source_jump import JumpAction, execute_jump, resolve_jump_target
+from ghosttrace.schemas import CaptureRecord
 
 # Win32 RegisterHotKey constants
 MOD_ALT = 0x0001
@@ -22,6 +26,8 @@ MOD_WIN = 0x0008
 MOD_NOREPEAT = 0x4000
 WM_HOTKEY = 0x0312
 PM_REMOVE = 0x0001
+
+LayoutMode = Literal["drawer", "fullscreen"]
 
 _VK_MAP: dict[str, int] = {
     "space": 0x20,
@@ -43,6 +49,103 @@ _MOD_MAP: dict[str, int] = {
     "win": MOD_WIN,
     "super": MOD_WIN,
 }
+
+_FRIENDLY_APP_NAMES: dict[str, str] = {
+    "chrome.exe": "Chrome",
+    "msedge.exe": "Edge",
+    "brave.exe": "Brave",
+    "firefox.exe": "Firefox",
+    "opera.exe": "Opera",
+    "code.exe": "VS Code",
+    "devenv.exe": "Visual Studio",
+    "pycharm64.exe": "PyCharm",
+    "windowsterminal.exe": "Terminal",
+    "powershell.exe": "PowerShell",
+    "pwsh.exe": "PowerShell",
+    "cmd.exe": "Command Prompt",
+    "explorer.exe": "Explorer",
+    "acrobat.exe": "Acrobat",
+    "acrord32.exe": "Acrobat Reader",
+    "powerpnt.exe": "PowerPoint",
+    "winword.exe": "Word",
+    "excel.exe": "Excel",
+    "notepad.exe": "Notepad",
+    "notepad++.exe": "Notepad++",
+    "slack.exe": "Slack",
+    "discord.exe": "Discord",
+    "teams.exe": "Teams",
+    "ms-teams.exe": "Teams",
+    "spotify.exe": "Spotify",
+    "figma.exe": "Figma",
+    "obsidian.exe": "Obsidian",
+    "notion.exe": "Notion",
+}
+
+_BROWSER_TITLE_SUFFIX_RE = re.compile(
+    r"\s*[-–—]\s*(?:Google Chrome|Microsoft Edge|Brave|Mozilla Firefox|Opera)\s*$",
+    re.IGNORECASE,
+)
+
+# Matte-black monochrome palette (zero blue tints)
+_BG_ROOT = "#09090B"
+_BG_SURFACE = "#111113"
+_BG_ELEVATED = "#111113"
+_BG_CARD = "#141417"
+_BG_CARD_SELECTED = "#1D1D21"
+_BORDER_DEFAULT = "#27272A"
+_BORDER_ACCENT = "#E4E4E7"
+_TEXT_PRIMARY = "#FAFAFA"
+_TEXT_SECONDARY = "#A1A1AA"
+_TEXT_MUTED = "#71717A"
+_LINK_TEXT = "#E4E4E7"
+_LINK_HOVER = "#FFFFFF"
+_PILL_BG = "#18181B"
+_PILL_TEXT = "#D4D4D8"
+_PILL_ACTIVE_BG = "#FAFAFA"
+_PILL_ACTIVE_FG = "#09090B"
+_BTN_PRIMARY = "#FAFAFA"
+_BTN_PRIMARY_FG = "#09090B"
+_BTN_PRIMARY_HOVER = "#E4E4E7"
+_BTN_SECONDARY_BG = "#18181B"
+_BTN_SECONDARY_HOVER = "#27272A"
+
+
+def enable_windows_dpi_awareness() -> None:
+    """Enable Windows system DPI awareness for sharp HiDPI tkinter rendering."""
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)  # type: ignore[attr-defined]
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+
+def compute_spotlight_geometry(
+    screen_w: int,
+    screen_h: int,
+    mode: LayoutMode = "drawer",
+) -> tuple[int, int, int, int]:
+    """Compute ``(width, height, pos_x, pos_y)`` for 1/4-screen drawer or fullscreen mode."""
+    safe_w = max(800, int(screen_w))
+    safe_h = max(600, int(screen_h))
+
+    if mode == "fullscreen":
+        width = max(780, int(safe_w * 0.96))
+        height = max(560, int(safe_h * 0.94))
+        pos_x = max(0, (safe_w - width) // 2)
+        pos_y = max(0, (safe_h - height) // 2)
+        return width, height, pos_x, pos_y
+
+    # Mode A: 1/4-Screen Portrait Drawer docked to the right edge (~30% width x ~94% height)
+    width = max(380, int(safe_w * 0.30))
+    height = max(540, int(safe_h * 0.94))
+    margin_right = max(8, int(safe_w * 0.008))
+    pos_x = max(0, safe_w - width - margin_right)
+    pos_y = max(0, (safe_h - height) // 2)
+    return width, height, pos_x, pos_y
 
 
 def parse_hotkey_spec(hotkey: str) -> tuple[int, int]:
@@ -71,8 +174,70 @@ def format_timestamp_ms(ts_ms: int) -> str:
     return datetime.fromtimestamp(ts_ms / 1000.0).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def format_card_time(ts_ms: int, *, now_dt: datetime | None = None) -> str:
+    """Format epoch milliseconds into a human label like ``'6:17 PM • Today'``."""
+    dt = datetime.fromtimestamp(ts_ms / 1000.0)
+    ref = now_dt if now_dt is not None else datetime.now()
+    hour_12 = dt.strftime("%I").lstrip("0") or "12"
+    time_part = f"{hour_12}:{dt.strftime('%M %p')}"
+    if dt.date() == ref.date():
+        date_part = "Today"
+    elif dt.date() == (ref.date() - timedelta(days=1)):
+        date_part = "Yesterday"
+    else:
+        date_part = f"{dt.strftime('%b')} {dt.day}"
+    return f"{time_part} • {date_part}"
+
+
+def friendly_app_name(app_name: str) -> str:
+    """Convert an executable name like ``'chrome.exe'`` into a clean display name."""
+    cleaned = (app_name or "").strip()
+    if not cleaned:
+        return "Unknown"
+    lower = cleaned.lower()
+    if lower in _FRIENDLY_APP_NAMES:
+        return _FRIENDLY_APP_NAMES[lower]
+    stem = cleaned[:-4] if lower.endswith(".exe") else cleaned
+    return stem.replace("_", " ").replace("-", " ").title() if stem else "Unknown"
+
+
+def clean_display_title(window_title: str, fallback_app: str = "") -> str:
+    """Strip noisy browser suffixes (e.g. ``' - Google Chrome'``) from card titles."""
+    cleaned = _BROWSER_TITLE_SUFFIX_RE.sub("", (window_title or "").strip()).strip()
+    return cleaned or friendly_app_name(fallback_app)
+
+
+def shorten_source_link(
+    jump_action: JumpAction,
+    source_uri: str | None = None,
+    max_len: int = 44,
+) -> str:
+    """Format a compact clickable badge string for a memory card's source link."""
+    target = jump_action.target or source_uri
+    if jump_action.kind == "none" or not target:
+        return "No link"
+
+    if jump_action.kind == "web_url":
+        parsed = urlparse(target)
+        host = (parsed.netloc or "").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        path = parsed.path or ""
+        if path == "/":
+            path = ""
+        display = f"{host}{path}" if host else target
+        if len(display) > max_len:
+            display = display[: max_len - 3].rstrip("/") + "..."
+        return f"↗ {display}"
+
+    display_file = target
+    if len(display_file) > max_len:
+        display_file = "..." + display_file[-(max_len - 3) :]
+    return f"↗ {display_file}"
+
+
 class SpotlightEntry(BaseModel):
-    """Renderable search result item for the Spotlight popup list."""
+    """Renderable search result item for the Spotlight popup cards and inspector."""
 
     capture_id: str
     timestamp_str: str
@@ -82,47 +247,106 @@ class SpotlightEntry(BaseModel):
     snippet: str
     jump_action: JumpAction
     neighbor_hint: str | None = None
+    prev_summary: str | None = None
+    next_summary: str | None = None
     rrf_score: float = 0.0
+    friendly_app: str = ""
+    card_time_str: str = ""
+    short_link: str = ""
+    source_uri: str | None = None
+    full_text: str = ""
+    match_quality: str = "exact"
 
     def format_lines(self) -> tuple[str, str]:
-        """Return a concise two-line representation for UI display."""
-        topic_part = f" | {self.session_topic_snap}" if self.session_topic_snap else ""
-        header = f"[{self.timestamp_str}] {self.app_name} — {self.window_title}{topic_part}"
-        snippet_short = " ".join(self.snippet.split())
-        if len(snippet_short) > 100:
-            snippet_short = snippet_short[:97] + "..."
-        detail = f"  {snippet_short}  ->  {self.jump_action.display_hint}"
+        """Return a concise two-line representation for headless inspection."""
+        app_label = self.friendly_app or friendly_app_name(self.app_name)
+        time_label = self.card_time_str or self.timestamp_str
+        title = clean_display_title(self.window_title, self.app_name)
+        header = f"{title} ({app_label} • {time_label})"
+        snippet_short = clean_snippet(self.snippet, max_chars=110)
+        link_label = self.short_link or shorten_source_link(self.jump_action, self.source_uri)
+        detail = f"  {snippet_short}  [{link_label}]"
         return header, detail
 
 
-def format_hit_to_entry(hit: SearchHit) -> SpotlightEntry:
+def _strip_app_header_from_text(text: str, app_name: str, window_title: str) -> str:
+    """Remove trailing ``app.exe | window_title`` metadata line from body display text."""
+    lines = [ln for ln in (text or "").splitlines()]
+    if len(lines) > 1:
+        last_lower = lines[-1].strip().lower()
+        if app_name.lower() in last_lower and "|" in last_lower:
+            lines = lines[:-1]
+    return "\n".join(lines).strip()
+
+
+def format_hit_to_entry(hit: SearchHit, *, full_text: str | None = None) -> SpotlightEntry:
     """Convert a ``SearchHit`` into a ``SpotlightEntry`` with resolved ``JumpAction``."""
     cap = hit.capture
-    snippet = hit.matched_chunks[0].content_text if hit.matched_chunks else cap.window_title
+    raw_snippet = hit.snippet or (
+        hit.matched_chunks[0].content_text if hit.matched_chunks else cap.window_title
+    )
+    cleaned_body_snippet = _strip_app_header_from_text(
+        raw_snippet, cap.app_name, cap.window_title
+    )
+    snippet = clean_snippet(cleaned_body_snippet or raw_snippet, max_chars=200)
     jump = resolve_jump_target(cap.source_uri, cap.source_locator)
 
+    prev_summary = (
+        f"{friendly_app_name(hit.prev_capture.app_name)} — "
+        f"{clean_display_title(hit.prev_capture.window_title, hit.prev_capture.app_name)}"
+        if hit.prev_capture is not None
+        else None
+    )
+    next_summary = (
+        f"{friendly_app_name(hit.next_capture.app_name)} — "
+        f"{clean_display_title(hit.next_capture.window_title, hit.next_capture.app_name)}"
+        if hit.next_capture is not None
+        else None
+    )
     neighbor_parts: list[str] = []
-    if hit.prev_capture is not None:
-        neighbor_parts.append(f"prev: {hit.prev_capture.window_title}")
-    if hit.next_capture is not None:
-        neighbor_parts.append(f"next: {hit.next_capture.window_title}")
-    neighbor_hint = " | ".join(neighbor_parts) if neighbor_parts else None
+    if prev_summary:
+        neighbor_parts.append(f"Previous (t-1): {prev_summary}")
+    if next_summary:
+        neighbor_parts.append(f"Next (t+1): {next_summary}")
+    neighbor_hint = "\n".join(neighbor_parts) if neighbor_parts else None
+
+    resolved_full_text = _strip_app_header_from_text(
+        full_text or "", cap.app_name, cap.window_title
+    )
+    if not resolved_full_text:
+        resolved_full_text = "\n\n".join(
+            _strip_app_header_from_text(mc.content_text, cap.app_name, cap.window_title)
+            for mc in hit.matched_chunks
+            if mc.content_text.strip()
+        ).strip()
+    if not resolved_full_text:
+        resolved_full_text = cap.window_title
+
+    display_title = clean_display_title(cap.window_title, cap.app_name)
 
     return SpotlightEntry(
         capture_id=cap.capture_id,
         timestamp_str=format_timestamp_ms(cap.captured_at_ms),
         app_name=cap.app_name,
-        window_title=cap.window_title,
+        window_title=display_title,
         session_topic_snap=cap.session_topic_snap,
         snippet=snippet,
         jump_action=jump,
         neighbor_hint=neighbor_hint,
+        prev_summary=prev_summary,
+        next_summary=next_summary,
         rrf_score=hit.rrf_score,
+        friendly_app=friendly_app_name(cap.app_name),
+        card_time_str=format_card_time(cap.captured_at_ms),
+        short_link=shorten_source_link(jump, cap.source_uri),
+        source_uri=cap.source_uri,
+        full_text=resolved_full_text,
+        match_quality=hit.match_quality,
     )
 
 
 class SpotlightController:
-    """Headless controller backing the Spotlight popup search and jump behavior."""
+    """Headless controller backing the Spotlight popup search, recent browse, and jump behavior."""
 
     def __init__(
         self,
@@ -130,26 +354,172 @@ class SpotlightController:
         *,
         config: RecallConfig | None = None,
         jump_executor: Callable[[JumpAction], bool] | None = None,
+        scope_label: str = "Scanning all apps",
     ) -> None:
         self.searcher = searcher
         self.config = config if config is not None else load_config().recall
         self.jump_executor = jump_executor if jump_executor is not None else execute_jump
+        self.scope_label = scope_label
 
-    def search(self, query: str) -> list[SpotlightEntry]:
+    def _fetch_capture_full_text(self, capture_id: str) -> str:
+        try:
+            rows = self.searcher.conn.execute(
+                """
+                SELECT content_text
+                FROM chunks
+                WHERE capture_id = ? AND chunk_type != 'topic'
+                ORDER BY chunk_index ASC
+                """,
+                (capture_id,),
+            ).fetchall()
+            parts = [str(row["content_text"]).strip() for row in rows if row["content_text"]]
+            return "\n\n".join(parts)
+        except Exception:
+            return ""
+
+    def _fetch_capture_row(self, capture_id: str | None) -> CaptureRecord | None:
+        if not capture_id:
+            return None
+        row = self.searcher.conn.execute(
+            "SELECT * FROM captures WHERE capture_id = ? AND is_deleted = 0",
+            (capture_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        data = dict(row)
+        data["is_deleted"] = bool(data["is_deleted"])
+        return CaptureRecord(**data)
+
+    def search(
+        self,
+        query: str,
+        *,
+        app_filter: str | None = None,
+    ) -> list[SpotlightEntry]:
         """Run Hybrid RAG search for ``query`` and format entries for the UI."""
         cleaned = query.strip()
         if not cleaned:
             return []
+        fetch_limit = self.config.top_k * 3 if app_filter else self.config.top_k
         hits = self.searcher.search(
             cleaned,
-            limit=self.config.top_k,
+            limit=fetch_limit,
             expand_neighbors=self.config.expand_neighbors,
         )
-        return [format_hit_to_entry(hit) for hit in hits]
+        entries: list[SpotlightEntry] = []
+        target_app = app_filter.strip().lower() if app_filter else None
+        for hit in hits:
+            if target_app and hit.capture.app_name.strip().lower() != target_app:
+                continue
+            entries.append(
+                format_hit_to_entry(
+                    hit,
+                    full_text=self._fetch_capture_full_text(hit.capture.capture_id),
+                )
+            )
+            if len(entries) >= self.config.top_k:
+                break
+        return entries
+
+    def list_recent(
+        self,
+        *,
+        app_filter: str | None = None,
+        limit: int | None = None,
+    ) -> list[SpotlightEntry]:
+        """List recent unique memories when browsing with an empty search query."""
+        max_items = limit if limit is not None else max(self.config.top_k, 8)
+        try:
+            params: list[Any] = []
+            app_clause = ""
+            if app_filter:
+                app_clause = "AND LOWER(app_name) = ?"
+                params.append(app_filter.strip().lower())
+            rows = self.searcher.conn.execute(
+                f"""
+                SELECT *
+                FROM captures
+                WHERE is_deleted = 0
+                {app_clause}
+                ORDER BY captured_at_ms DESC, rowid DESC
+                LIMIT ?
+                """,
+                (*params, max_items * 4),
+            ).fetchall()
+        except Exception:
+            return []
+
+        entries: list[SpotlightEntry] = []
+        seen_pages: set[tuple[str, str]] = set()
+        for row in rows:
+            data = dict(row)
+            data["is_deleted"] = bool(data["is_deleted"])
+            cap = CaptureRecord(**data)
+            dedup_key = (
+                (cap.window_title or "").strip().lower(),
+                (cap.source_uri or "").strip().lower(),
+            )
+            if not (dedup_key[0] or dedup_key[1]):
+                dedup_key = (cap.capture_id, "")
+            if dedup_key in seen_pages:
+                continue
+            seen_pages.add(dedup_key)
+
+            full_text = self._fetch_capture_full_text(cap.capture_id)
+            prev_cap = (
+                self._fetch_capture_row(cap.prev_capture_id)
+                if self.config.expand_neighbors
+                else None
+            )
+            next_cap = (
+                self._fetch_capture_row(cap.next_capture_id)
+                if self.config.expand_neighbors
+                else None
+            )
+            hit = SearchHit(
+                capture=cap,
+                rrf_score=1.0,
+                match_quality="exact",
+                snippet=clean_snippet(full_text or cap.window_title, max_chars=200),
+                prev_capture=prev_cap,
+                next_capture=next_cap,
+            )
+            entries.append(format_hit_to_entry(hit, full_text=full_text))
+            if len(entries) >= max_items:
+                break
+        return entries
+
+    def available_apps(self, limit: int = 6) -> list[tuple[str, str]]:
+        """Return distinct ``(raw_app_name, friendly_name)`` pairs present in SQLite."""
+        try:
+            rows = self.searcher.conn.execute(
+                """
+                SELECT LOWER(app_name) AS app_key, MIN(app_name) AS app_name, COUNT(*) AS cnt
+                FROM captures
+                WHERE is_deleted = 0 AND TRIM(app_name) != ''
+                GROUP BY app_key
+                ORDER BY cnt DESC, MAX(captured_at_ms) DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [(str(r["app_name"]), friendly_app_name(str(r["app_name"]))) for r in rows]
+        except Exception:
+            return []
 
     def activate(self, entry: SpotlightEntry) -> bool:
         """Execute the one-click source jump for ``entry``."""
         return self.jump_executor(entry.jump_action)
+
+    def capture_count(self) -> int:
+        """Return the number of active (non-deleted) captures in SQLite."""
+        try:
+            row = self.searcher.conn.execute(
+                "SELECT COUNT(*) FROM captures WHERE is_deleted = 0"
+            ).fetchone()
+            return int(row[0]) if row is not None else 0
+        except Exception:
+            return 0
 
 
 class _MSG(ctypes.Structure):
@@ -251,7 +621,7 @@ class WindowsHotkeyListener:
 
 
 class SpotlightPopupApp:
-    """Centered dark-themed tkinter Spotlight recall popup."""
+    """Screenpipe-inspired HiDPI Spotlight drawer (default) and toggleable fullscreen workspace."""
 
     def __init__(
         self,
@@ -260,85 +630,366 @@ class SpotlightPopupApp:
         hotkey: str | None = None,
         enable_global_hotkey: bool = True,
         on_close: Callable[[], None] | None = None,
+        initial_mode: LayoutMode = "drawer",
     ) -> None:
+        enable_windows_dpi_awareness()
         import tkinter as tk
+        from tkinter import ttk
 
         self.tk = tk
+        self.ttk = ttk
         self.controller = controller
         self.on_close = on_close
+        self.layout_mode: LayoutMode = initial_mode
+        self.active_app_filter: str | None = None
         self.entries: list[SpotlightEntry] = []
+        self._selected_idx: int | None = None
+        self._card_frames: list[Any] = []
+        self._pill_buttons: dict[str | None, Any] = {}
         self._visible = False
+        self._stop_requested = False
+        self._heartbeat_id: str | None = None
+        self._search_after_id: str | None = None
 
         self.root = tk.Tk()
         self.root.title("GhostTrace Recall")
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
-        self.root.configure(bg="#111318")
+        self.root.configure(bg=_BG_ROOT)
 
-        width, height = 760, 440
-        screen_w = self.root.winfo_screenwidth()
-        screen_h = self.root.winfo_screenheight()
-        pos_x = max(0, (screen_w - width) // 2)
-        pos_y = max(0, int((screen_h - height) * 0.30))
-        self.root.geometry(f"{width}x{height}+{pos_x}+{pos_y}")
-
-        container = tk.Frame(self.root, bg="#111318", highlightbackground="#2F81F7", highlightthickness=1)
-        container.pack(fill="both", expand=True, padx=1, pady=1)
-
-        header_lbl = tk.Label(
-            container,
-            text="GhostTrace Spotlight  •  Enter: Jump to Source  •  Esc: Hide",
-            bg="#111318",
-            fg="#8B949E",
-            font=("Segoe UI", 9),
-            anchor="w",
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")
+        except Exception:
+            pass
+        style.configure(
+            "GhostTrace.Vertical.TScrollbar",
+            troughcolor=_BG_SURFACE,
+            background="#2E2E34",
+            bordercolor=_BG_SURFACE,
+            darkcolor="#2E2E34",
+            lightcolor="#2E2E34",
+            arrowcolor=_TEXT_MUTED,
+            relief="flat",
+            width=8,
         )
-        header_lbl.pack(fill="x", padx=14, pady=(10, 4))
+        style.map(
+            "GhostTrace.Vertical.TScrollbar",
+            background=[("active", "#3F3F46"), ("pressed", "#52525B")],
+        )
+
+        outer = tk.Frame(
+            self.root,
+            bg=_BG_ROOT,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+        )
+        outer.pack(fill="both", expand=True)
+
+        # Top Header Bar
+        header_bar = tk.Frame(outer, bg=_BG_SURFACE, padx=14, pady=10)
+        header_bar.pack(fill="x")
+
+        title_row = tk.Frame(header_bar, bg=_BG_SURFACE)
+        title_row.pack(fill="x", pady=(0, 8))
+
+        tk.Label(
+            title_row,
+            text="GhostTrace",
+            bg=_BG_SURFACE,
+            fg=_TEXT_PRIMARY,
+            font=("Segoe UI", 11, "bold"),
+            anchor="w",
+        ).pack(side="left")
+
+        self.badge_lbl = tk.Label(
+            title_row,
+            text="",
+            bg=_PILL_BG,
+            fg=_TEXT_SECONDARY,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            font=("Segoe UI", 8),
+            padx=8,
+            pady=2,
+        )
+        self.badge_lbl.pack(side="left", padx=(8, 0))
+
+        self.mode_btn = tk.Button(
+            title_row,
+            text="Expand Fullscreen",
+            command=self.toggle_layout_mode,
+            bg=_BTN_SECONDARY_BG,
+            fg=_PILL_TEXT,
+            activebackground=_BTN_SECONDARY_HOVER,
+            activeforeground=_TEXT_PRIMARY,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=3,
+            cursor="hand2",
+        )
+        self.mode_btn.pack(side="right")
+
+        # Search input row
+        search_row = tk.Frame(
+            header_bar,
+            bg=_BG_ELEVATED,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+        )
+        search_row.pack(fill="x")
 
         self.query_var = tk.StringVar()
-        self.search_entry = tk.Entry(
-            container,
-            textvariable=self.query_var,
-            bg="#1B1F27",
-            fg="#E6EDF3",
-            insertbackground="#58A6FF",
-            relief="flat",
-            font=("Segoe UI", 14),
-        )
-        self.search_entry.pack(fill="x", padx=14, pady=(0, 10), ipady=8)
+        entry_wrap = tk.Frame(search_row, bg=_BG_ELEVATED)
+        entry_wrap.pack(side="left", fill="x", expand=True)
 
-        self.results_list = tk.Listbox(
-            container,
-            bg="#161920",
-            fg="#E6EDF3",
-            selectbackground="#1F6FEB",
-            selectforeground="#FFFFFF",
-            activestyle="none",
+        self.search_entry = tk.Entry(
+            entry_wrap,
+            textvariable=self.query_var,
+            bg=_BG_ELEVATED,
+            fg=_TEXT_PRIMARY,
+            insertbackground=_TEXT_PRIMARY,
+            relief="flat",
+            font=("Segoe UI", 12),
+        )
+        self.search_entry.pack(fill="x", padx=10, pady=8)
+
+        self.placeholder_lbl = tk.Label(
+            entry_wrap,
+            text="Search anything you've seen...",
+            bg=_BG_ELEVATED,
+            fg=_TEXT_MUTED,
+            font=("Segoe UI", 12),
+            anchor="w",
+            cursor="xterm",
+        )
+        self.placeholder_lbl.place(in_=self.search_entry, x=2, y=0, relheight=1.0)
+        self.placeholder_lbl.bind("<Button-1>", lambda _e: self.search_entry.focus_set())
+
+        self.clear_btn = tk.Button(
+            search_row,
+            text="Clear",
+            command=self._clear_query,
+            bg=_BTN_SECONDARY_BG,
+            fg=_PILL_TEXT,
+            activebackground=_BTN_SECONDARY_HOVER,
+            activeforeground=_TEXT_PRIMARY,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=4,
+            cursor="hand2",
+        )
+        self.clear_btn.pack(side="right", padx=6, pady=4)
+
+        # Dynamic App Filter Pills row
+        self.pills_frame = tk.Frame(header_bar, bg=_BG_SURFACE)
+        self.pills_frame.pack(fill="x", pady=(8, 0))
+
+        tk.Frame(outer, bg=_BORDER_DEFAULT, height=1).pack(fill="x")
+
+        # Responsive Body (stacked in Drawer mode, 2-column split in Fullscreen mode)
+        self.body = tk.Frame(outer, bg=_BG_ROOT, padx=12, pady=10)
+        self.body.pack(fill="both", expand=True)
+
+        # Cards Container
+        self.left_pane = tk.Frame(self.body, bg=_BG_ROOT)
+        self.left_pane.grid_rowconfigure(0, weight=1)
+        self.left_pane.grid_columnconfigure(0, weight=1)
+
+        self.cards_canvas = tk.Canvas(
+            self.left_pane,
+            bg=_BG_ROOT,
+            highlightthickness=0,
+            bd=0,
+        )
+        self.cards_canvas.grid(row=0, column=0, sticky="nsew")
+
+        cards_scroll = ttk.Scrollbar(
+            self.left_pane,
+            orient="vertical",
+            command=self.cards_canvas.yview,
+            style="GhostTrace.Vertical.TScrollbar",
+        )
+        cards_scroll.grid(row=0, column=1, sticky="ns")
+        self.cards_canvas.configure(yscrollcommand=cards_scroll.set)
+
+        self.cards_frame = tk.Frame(self.cards_canvas, bg=_BG_ROOT)
+        self._canvas_window_id = self.cards_canvas.create_window(
+            (0, 0),
+            window=self.cards_frame,
+            anchor="nw",
+        )
+        self.cards_frame.bind("<Configure>", self._on_cards_frame_configure)
+        self.cards_canvas.bind("<Configure>", self._on_cards_canvas_configure)
+        self.cards_canvas.bind("<MouseWheel>", self._on_mousewheel)
+
+        # Memory Inspector Container
+        self.right_pane = tk.Frame(
+            self.body,
+            bg=_BG_SURFACE,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            padx=14,
+            pady=12,
+        )
+        self.right_pane.grid_rowconfigure(4, weight=1)
+        self.right_pane.grid_columnconfigure(0, weight=1)
+
+        self.detail_title_lbl = tk.Label(
+            self.right_pane,
+            text="Select a memory",
+            bg=_BG_SURFACE,
+            fg=_TEXT_PRIMARY,
+            font=("Segoe UI", 11, "bold"),
+            anchor="w",
+            justify="left",
+            wraplength=360,
+        )
+        self.detail_title_lbl.grid(row=0, column=0, sticky="ew")
+
+        self.detail_meta_lbl = tk.Label(
+            self.right_pane,
+            text="",
+            bg=_BG_SURFACE,
+            fg=_TEXT_MUTED,
+            font=("Segoe UI", 8),
+            anchor="w",
+            justify="left",
+            wraplength=360,
+        )
+        self.detail_meta_lbl.grid(row=1, column=0, sticky="ew", pady=(3, 4))
+
+        self.detail_topic_lbl = tk.Label(
+            self.right_pane,
+            text="",
+            bg=_BG_SURFACE,
+            fg=_TEXT_SECONDARY,
+            font=("Segoe UI", 8, "italic"),
+            anchor="w",
+            justify="left",
+            wraplength=360,
+        )
+        self.detail_topic_lbl.grid(row=2, column=0, sticky="ew", pady=(0, 4))
+
+        self.detail_link_lbl = tk.Label(
+            self.right_pane,
+            text="",
+            bg=_BG_SURFACE,
+            fg=_LINK_TEXT,
+            font=("Segoe UI", 9, "underline"),
+            anchor="w",
+            justify="left",
+            wraplength=360,
+            cursor="hand2",
+        )
+        self.detail_link_lbl.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        self.detail_link_lbl.bind("<Button-1>", lambda _e: self._on_activate())
+        self.detail_link_lbl.bind("<Enter>", lambda _e: self.detail_link_lbl.configure(fg=_LINK_HOVER))
+        self.detail_link_lbl.bind("<Leave>", lambda _e: self.detail_link_lbl.configure(fg=_LINK_TEXT))
+
+        text_frame = tk.Frame(
+            self.right_pane,
+            bg=_BG_ELEVATED,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+        )
+        text_frame.grid(row=4, column=0, sticky="nsew")
+        text_frame.grid_rowconfigure(0, weight=1)
+        text_frame.grid_columnconfigure(0, weight=1)
+
+        self.detail_text = tk.Text(
+            text_frame,
+            wrap="word",
+            bg=_BG_ELEVATED,
+            fg=_TEXT_SECONDARY,
             relief="flat",
             borderwidth=0,
-            font=("Consolas", 10),
-        )
-        self.results_list.pack(fill="both", expand=True, padx=14, pady=(0, 8))
-
-        self.status_lbl = tk.Label(
-            container,
-            text="Type to search local memory...",
-            bg="#111318",
-            fg="#8B949E",
+            padx=10,
+            pady=8,
             font=("Segoe UI", 9),
-            anchor="w",
+            state="disabled",
         )
-        self.status_lbl.pack(fill="x", padx=14, pady=(0, 10))
+        self.detail_text.grid(row=0, column=0, sticky="nsew")
 
-        self.search_entry.bind("<KeyRelease>", self._on_query_change)
+        detail_scroll = ttk.Scrollbar(
+            text_frame,
+            orient="vertical",
+            command=self.detail_text.yview,
+            style="GhostTrace.Vertical.TScrollbar",
+        )
+        detail_scroll.grid(row=0, column=1, sticky="ns")
+        self.detail_text.configure(yscrollcommand=detail_scroll.set)
+
+        action_row = tk.Frame(self.right_pane, bg=_BG_SURFACE)
+        action_row.grid(row=5, column=0, sticky="ew", pady=(10, 0))
+
+        self.open_btn = tk.Button(
+            action_row,
+            text="Open Source (Enter)",
+            command=self._on_activate,
+            bg=_BTN_PRIMARY,
+            fg=_BTN_PRIMARY_FG,
+            activebackground=_BTN_PRIMARY_HOVER,
+            activeforeground=_BTN_PRIMARY_FG,
+            relief="flat",
+            font=("Segoe UI", 9, "bold"),
+            padx=12,
+            pady=6,
+            cursor="hand2",
+            state="disabled",
+        )
+        self.open_btn.pack(side="left")
+
+        self.copy_btn = tk.Button(
+            action_row,
+            text="Copy Link",
+            command=self._copy_selected_link,
+            bg=_BTN_SECONDARY_BG,
+            fg=_PILL_TEXT,
+            activebackground=_BTN_SECONDARY_HOVER,
+            activeforeground=_TEXT_PRIMARY,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            relief="flat",
+            font=("Segoe UI", 9),
+            padx=10,
+            pady=6,
+            cursor="hand2",
+            state="disabled",
+        )
+        self.copy_btn.pack(side="left", padx=(8, 0))
+
+        # Bottom Status Bar
+        self.status_lbl = tk.Label(
+            outer,
+            text="",
+            bg=_BG_ROOT,
+            fg=_TEXT_MUTED,
+            font=("Segoe UI", 8),
+            anchor="w",
+            padx=14,
+            pady=5,
+        )
+        self.status_lbl.pack(fill="x")
+
+        # Keybindings
+        self.search_entry.bind("<KeyRelease>", self._on_query_key_release)
         self.search_entry.bind("<Down>", self._on_move_down)
         self.search_entry.bind("<Up>", self._on_move_up)
         self.search_entry.bind("<Return>", self._on_activate)
-        self.results_list.bind("<Return>", self._on_activate)
-        self.results_list.bind("<Double-Button-1>", self._on_activate)
         self.root.bind("<Escape>", lambda _e: self.hide())
+        self.root.bind("<F11>", lambda _e: self.toggle_layout_mode())
 
+        self._apply_layout_mode()
         self.root.withdraw()
+        self._refresh_header_state()
+        self._render_empty_state("")
 
         self.hotkey_listener: WindowsHotkeyListener | None = None
         if enable_global_hotkey:
@@ -349,13 +1000,146 @@ class SpotlightPopupApp:
             )
             self.hotkey_listener.start()
 
+    def _current_wrap_width(self) -> int:
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        width, _h, _x, _y = compute_spotlight_geometry(screen_w, screen_h, self.layout_mode)
+        if self.layout_mode == "fullscreen":
+            return max(300, int(width * 0.40))
+        return max(280, width - 64)
+
+    def _apply_layout_mode(self) -> None:
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        width, height, pos_x, pos_y = compute_spotlight_geometry(
+            screen_w, screen_h, self.layout_mode
+        )
+        self.root.geometry(f"{width}x{height}+{pos_x}+{pos_y}")
+
+        self.left_pane.grid_forget()
+        self.right_pane.grid_forget()
+
+        if self.layout_mode == "fullscreen":
+            self.mode_btn.configure(text="Dock Side Panel")
+            self.body.grid_rowconfigure(0, weight=1)
+            self.body.grid_rowconfigure(1, weight=0)
+            self.body.grid_columnconfigure(0, weight=45, uniform="fs_col")
+            self.body.grid_columnconfigure(1, weight=55, uniform="fs_col")
+            self.left_pane.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
+            self.right_pane.grid(row=0, column=1, sticky="nsew")
+            detail_wrap = max(360, int(width * 0.50))
+        else:
+            self.mode_btn.configure(text="Expand Fullscreen")
+            self.body.grid_columnconfigure(0, weight=1, uniform="")
+            self.body.grid_columnconfigure(1, weight=0, uniform="")
+            self.body.grid_rowconfigure(0, weight=54, uniform="dr_row")
+            self.body.grid_rowconfigure(1, weight=46, uniform="dr_row")
+            self.left_pane.grid(row=0, column=0, sticky="nsew", pady=(0, 10))
+            self.right_pane.grid(row=1, column=0, sticky="nsew")
+            detail_wrap = max(280, width - 68)
+
+        self.detail_title_lbl.configure(wraplength=detail_wrap)
+        self.detail_meta_lbl.configure(wraplength=detail_wrap)
+        self.detail_topic_lbl.configure(wraplength=detail_wrap)
+        self.detail_link_lbl.configure(wraplength=detail_wrap)
+
+        if self.entries:
+            current = self._selected_idx if self._selected_idx is not None else 0
+            self._render_cards(self.query_var.get())
+            if 0 <= current < len(self.entries):
+                self._select_index(current)
+
+    def toggle_layout_mode(self) -> None:
+        """Toggle between Mode A (1/4-screen portrait drawer) and Mode B (fullscreen workspace)."""
+        self.layout_mode = "fullscreen" if self.layout_mode == "drawer" else "drawer"
+        self._apply_layout_mode()
+
+    def _on_cards_frame_configure(self, _event: Any = None) -> None:
+        self.cards_canvas.configure(scrollregion=self.cards_canvas.bbox("all"))
+
+    def _on_cards_canvas_configure(self, event: Any) -> None:
+        self.cards_canvas.itemconfigure(self._canvas_window_id, width=event.width)
+
+    def _on_mousewheel(self, event: Any) -> None:
+        delta = -1 * (event.delta // 120) if getattr(event, "delta", 0) else 0
+        if delta:
+            self.cards_canvas.yview_scroll(delta, "units")
+
+    def _refresh_header_state(self) -> int:
+        total = self.controller.capture_count()
+        noun = "memory" if total == 1 else "memories"
+        self.badge_lbl.configure(text=f"Zero-Disk • {total} {noun}")
+        self._rebuild_app_pills()
+        return total
+
+    def _rebuild_app_pills(self) -> None:
+        for child in self.pills_frame.winfo_children():
+            child.destroy()
+        self._pill_buttons.clear()
+
+        pills: list[tuple[str | None, str]] = [(None, "All")]
+        for raw_app, friendly in self.controller.available_apps(limit=6):
+            pills.append((raw_app, friendly))
+
+        for app_key, label in pills:
+            is_active = (app_key is None and self.active_app_filter is None) or (
+                app_key is not None
+                and self.active_app_filter is not None
+                and app_key.lower() == self.active_app_filter.lower()
+            )
+            btn = self.tk.Button(
+                self.pills_frame,
+                text=label,
+                command=lambda k=app_key: self._select_app_filter(k),
+                bg=_PILL_ACTIVE_BG if is_active else _PILL_BG,
+                fg=_PILL_ACTIVE_FG if is_active else _TEXT_MUTED,
+                activebackground=_BTN_PRIMARY_HOVER if is_active else _BTN_SECONDARY_HOVER,
+                activeforeground=_PILL_ACTIVE_FG if is_active else _TEXT_PRIMARY,
+                highlightbackground=_BORDER_DEFAULT,
+                highlightthickness=1,
+                relief="flat",
+                font=("Segoe UI", 8, "bold" if is_active else "normal"),
+                padx=9,
+                pady=2,
+                cursor="hand2",
+            )
+            btn.pack(side="left", padx=(0, 6))
+            self._pill_buttons[app_key] = btn
+
+    def _select_app_filter(self, app_key: str | None) -> None:
+        self.active_app_filter = app_key
+        self._perform_search()
+
+    def _sync_placeholder(self) -> None:
+        if self.query_var.get():
+            self.placeholder_lbl.place_forget()
+        else:
+            self.placeholder_lbl.place(in_=self.search_entry, x=2, y=0, relheight=1.0)
+
+    def _clear_query(self) -> None:
+        if self._search_after_id is not None:
+            try:
+                self.root.after_cancel(self._search_after_id)
+            except Exception:
+                pass
+            self._search_after_id = None
+        self.query_var.set("")
+        self.active_app_filter = None
+        self._sync_placeholder()
+        self._perform_search()
+        self.search_entry.focus_set()
+
     def show(self) -> None:
+        self._apply_layout_mode()
+        self._refresh_header_state()
         self.root.deiconify()
         self.root.lift()
         self.root.focus_force()
         self.search_entry.focus_set()
         self.search_entry.select_range(0, "end")
         self._visible = True
+        self._sync_placeholder()
+        self._perform_search()
 
     def hide(self) -> None:
         self.root.withdraw()
@@ -367,69 +1151,380 @@ class SpotlightPopupApp:
         else:
             self.show()
 
-    def _on_query_change(self, event: Any = None) -> None:
-        if event is not None and event.keysym in {"Up", "Down", "Return", "Escape"}:
+    def _on_query_key_release(self, event: Any = None) -> None:
+        self._sync_placeholder()
+        if event is not None and event.keysym in {"Up", "Down", "Return", "Escape", "F11"}:
             return
-        query = self.query_var.get()
-        self.entries = self.controller.search(query)
-        self.results_list.delete(0, "end")
-        for entry in self.entries:
-            header, detail = entry.format_lines()
-            self.results_list.insert("end", header)
-            self.results_list.insert("end", detail)
-        if self.entries:
-            self.results_list.selection_clear(0, "end")
-            self.results_list.selection_set(0)
-            self.results_list.activate(0)
-            self.status_lbl.configure(
-                text=f"{len(self.entries)} memory hit(s)  •  {self.entries[0].jump_action.display_hint}"
-            )
-        else:
-            self.status_lbl.configure(
-                text="No matches found." if query.strip() else "Type to search local memory..."
-            )
+        if self._search_after_id is not None:
+            try:
+                self.root.after_cancel(self._search_after_id)
+            except Exception:
+                pass
+        self._search_after_id = self.root.after(120, self._perform_search)
 
-    def _selected_entry_index(self) -> int | None:
-        sel = self.results_list.curselection()
-        if not sel:
-            return 0 if self.entries else None
-        return min(len(self.entries) - 1, sel[0] // 2)
+    def _perform_search(self) -> None:
+        self._search_after_id = None
+        query = self.query_var.get()
+        self._refresh_header_state()
+        if query.strip():
+            self.entries = self.controller.search(query, app_filter=self.active_app_filter)
+        else:
+            self.entries = self.controller.list_recent(app_filter=self.active_app_filter)
+        self._render_cards(query)
+
+    def _clear_cards_ui(self) -> None:
+        for child in self.cards_frame.winfo_children():
+            child.destroy()
+        self._card_frames.clear()
+
+    def _render_empty_state(self, query: str) -> None:
+        self._clear_cards_ui()
+        self._selected_idx = None
+        total = self.controller.capture_count()
+
+        if total == 0:
+            heading = "No memories captured yet"
+            body = (
+                "Keep GhostTrace running and stay on any window or webpage for ~2 seconds "
+                "to capture your first screen memory."
+            )
+            status = "No captures indexed yet — keep GhostTrace running and stay on a window for ~2s."
+        elif query.strip():
+            heading = "No strong matches found"
+            body = (
+                f"No captured windows or text strongly matched '{query.strip()}'. "
+                "Try another keyword or clear the app filter."
+            )
+            status = "No matching memories found."
+        else:
+            heading = "No memories for this filter"
+            body = "Switch back to 'All' or keep browsing to capture new windows."
+            status = f"{total} memories indexed."
+
+        empty_card = self.tk.Frame(
+            self.cards_frame,
+            bg=_BG_SURFACE,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            padx=14,
+            pady=16,
+        )
+        empty_card.pack(fill="x", pady=4)
+        self.tk.Label(
+            empty_card,
+            text=heading,
+            bg=_BG_SURFACE,
+            fg=_TEXT_PRIMARY,
+            font=("Segoe UI", 10, "bold"),
+            anchor="w",
+        ).pack(fill="x")
+        self.tk.Label(
+            empty_card,
+            text=body,
+            bg=_BG_SURFACE,
+            fg=_TEXT_MUTED,
+            font=("Segoe UI", 9),
+            anchor="w",
+            justify="left",
+            wraplength=self._current_wrap_width(),
+        ).pack(fill="x", pady=(6, 0))
+
+        self.detail_title_lbl.configure(text=heading)
+        self.detail_meta_lbl.configure(text=self.controller.scope_label)
+        self.detail_topic_lbl.configure(text="")
+        self.detail_link_lbl.configure(text="")
+        self._set_detail_text(body)
+        self.open_btn.configure(state="disabled")
+        self.copy_btn.configure(state="disabled")
+        self.status_lbl.configure(text=status)
+
+    def _render_cards(self, query: str) -> None:
+        if not self.entries:
+            self._render_empty_state(query)
+            return
+
+        self._clear_cards_ui()
+        card_wrap = self._current_wrap_width()
+        for idx, entry in enumerate(self.entries):
+            card = self.tk.Frame(
+                self.cards_frame,
+                bg=_BG_CARD,
+                highlightbackground=_BORDER_DEFAULT,
+                highlightthickness=1,
+                padx=12,
+                pady=9,
+                cursor="hand2",
+            )
+            card.pack(fill="x", pady=(0, 8))
+            card.bind("<MouseWheel>", self._on_mousewheel)
+
+            # 1. Clean Page / Window Title
+            title_lbl = self.tk.Label(
+                card,
+                text=entry.window_title,
+                bg=_BG_CARD,
+                fg=_TEXT_PRIMARY,
+                font=("Segoe UI", 10, "bold"),
+                anchor="w",
+                justify="left",
+                wraplength=card_wrap,
+            )
+            title_lbl.pack(fill="x")
+
+            # 2. App Pill + Human Time
+            meta_row = self.tk.Frame(card, bg=_BG_CARD)
+            meta_row.pack(fill="x", pady=(3, 4))
+
+            app_pill = self.tk.Label(
+                meta_row,
+                text=entry.friendly_app,
+                bg=_PILL_BG,
+                fg=_PILL_TEXT,
+                highlightbackground=_BORDER_DEFAULT,
+                highlightthickness=1,
+                font=("Segoe UI", 8, "bold"),
+                padx=6,
+                pady=1,
+            )
+            app_pill.pack(side="left")
+
+            time_text = f"  •  {entry.card_time_str}"
+            if entry.match_quality == "semantic":
+                time_text += "  •  Semantic"
+            meta_lbl = self.tk.Label(
+                meta_row,
+                text=time_text,
+                bg=_BG_CARD,
+                fg=_TEXT_MUTED,
+                font=("Segoe UI", 8),
+                anchor="w",
+            )
+            meta_lbl.pack(side="left")
+
+            # 3. Readable Content Preview (2-3 wrapped lines)
+            preview_text = clean_snippet(entry.snippet, max_chars=165)
+            preview_lbl = self.tk.Label(
+                card,
+                text=preview_text,
+                bg=_BG_CARD,
+                fg=_TEXT_SECONDARY,
+                font=("Segoe UI", 9),
+                anchor="w",
+                justify="left",
+                wraplength=card_wrap,
+            )
+            preview_lbl.pack(fill="x", pady=(0, 5))
+
+            # 4. Clickable Monochrome Source Link Pill
+            has_link = entry.jump_action.kind != "none" and bool(entry.jump_action.target)
+            link_lbl = self.tk.Label(
+                card,
+                text=entry.short_link,
+                bg=_PILL_BG if has_link else _BG_CARD,
+                fg=_LINK_TEXT if has_link else _TEXT_MUTED,
+                font=("Segoe UI", 8, "underline") if has_link else ("Segoe UI", 8),
+                anchor="w",
+                padx=6 if has_link else 0,
+                pady=2 if has_link else 0,
+                cursor="hand2" if has_link else "arrow",
+            )
+            link_lbl.pack(anchor="w")
+
+            for widget in (card, title_lbl, meta_row, app_pill, meta_lbl, preview_lbl):
+                widget.bind("<Button-1>", lambda _e, i=idx: self._select_index(i))
+                widget.bind("<Double-Button-1>", lambda _e, i=idx: self._activate_index(i))
+                widget.bind("<MouseWheel>", self._on_mousewheel)
+
+            if has_link:
+                link_lbl.bind("<Button-1>", lambda _e, i=idx: self._activate_index(i))
+                link_lbl.bind("<Enter>", lambda _e, w=link_lbl: w.configure(fg=_LINK_HOVER))
+                link_lbl.bind("<Leave>", lambda _e, w=link_lbl: w.configure(fg=_LINK_TEXT))
+            else:
+                link_lbl.bind("<Button-1>", lambda _e, i=idx: self._select_index(i))
+            link_lbl.bind("<MouseWheel>", self._on_mousewheel)
+
+            self._card_frames.append(card)
+
+        self.cards_canvas.yview_moveto(0.0)
+        self._select_index(0)
+
+    def _set_card_bg(self, widget: Any, bg: str) -> None:
+        # Keep pill badges distinct when recoloring card containers
+        try:
+            current_bg = widget.cget("bg")
+            if current_bg != _PILL_BG:
+                widget.configure(bg=bg)
+        except Exception:
+            pass
+        for child in widget.winfo_children():
+            self._set_card_bg(child, bg)
+
+    def _select_index(self, idx: int) -> None:
+        if not self.entries or idx < 0 or idx >= len(self.entries):
+            return
+        self._selected_idx = idx
+
+        for i, card in enumerate(self._card_frames):
+            selected = i == idx
+            bg = _BG_CARD_SELECTED if selected else _BG_CARD
+            border = _BORDER_ACCENT if selected else _BORDER_DEFAULT
+            card.configure(highlightbackground=border, highlightthickness=1)
+            self._set_card_bg(card, bg)
+
+        self._scroll_card_into_view(idx)
+        self._update_details_panel(self.entries[idx])
+
+    def _scroll_card_into_view(self, idx: int) -> None:
+        if idx < 0 or idx >= len(self._card_frames):
+            return
+        self.cards_canvas.update_idletasks()
+        total_h = self.cards_frame.winfo_height()
+        view_h = self.cards_canvas.winfo_height()
+        if total_h <= view_h or total_h <= 0:
+            return
+        card = self._card_frames[idx]
+        y_top = card.winfo_y()
+        y_bot = y_top + card.winfo_height()
+        top_frac, bot_frac = self.cards_canvas.yview()
+        vis_top = top_frac * total_h
+        vis_bot = bot_frac * total_h
+        if y_top < vis_top:
+            self.cards_canvas.yview_moveto(max(0.0, y_top / total_h))
+        elif y_bot > vis_bot:
+            self.cards_canvas.yview_moveto(min(1.0, (y_bot - view_h) / total_h))
+
+    def _set_detail_text(self, text: str) -> None:
+        self.detail_text.configure(state="normal")
+        self.detail_text.delete("1.0", "end")
+        self.detail_text.insert("1.0", text)
+        self.detail_text.configure(state="disabled")
+
+    def _update_details_panel(self, entry: SpotlightEntry) -> None:
+        self.detail_title_lbl.configure(text=entry.window_title)
+        self.detail_meta_lbl.configure(
+            text=f"{entry.friendly_app} ({entry.app_name})  •  {entry.timestamp_str}"
+        )
+        if entry.session_topic_snap:
+            self.detail_topic_lbl.configure(text=f"Topic: {entry.session_topic_snap}")
+        else:
+            self.detail_topic_lbl.configure(text="")
+
+        target = entry.jump_action.target or entry.source_uri
+        has_link = entry.jump_action.kind != "none" and bool(target)
+        if has_link and target:
+            self.detail_link_lbl.configure(
+                text=f"↗ {target}",
+                fg=_LINK_TEXT,
+                font=("Segoe UI", 9, "underline"),
+                cursor="hand2",
+            )
+            self.open_btn.configure(state="normal")
+            self.copy_btn.configure(state="normal")
+        else:
+            self.detail_link_lbl.configure(
+                text="No link available",
+                fg=_TEXT_MUTED,
+                font=("Segoe UI", 9),
+                cursor="arrow",
+            )
+            self.open_btn.configure(state="disabled")
+            self.copy_btn.configure(state="disabled")
+
+        body = entry.full_text or entry.snippet
+        if entry.neighbor_hint:
+            body = f"{body}\n\n── Temporal Context ──\n{entry.neighbor_hint}"
+        self._set_detail_text(body)
+        self.status_lbl.configure(
+            text=f"{len(self.entries)} memory item(s)  •  {entry.jump_action.display_hint}  •  F11: Toggle View"
+        )
+
+    def _copy_selected_link(self) -> None:
+        if self._selected_idx is None or not (0 <= self._selected_idx < len(self.entries)):
+            return
+        entry = self.entries[self._selected_idx]
+        target = entry.jump_action.target or entry.source_uri
+        if not target:
+            return
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(target)
+            self.root.update_idletasks()
+            self.status_lbl.configure(text="Copied link to clipboard!")
+        except Exception:
+            pass
 
     def _on_move_down(self, _event: Any = None) -> str:
         if not self.entries:
             return "break"
-        idx = self._selected_entry_index()
-        next_idx = 0 if idx is None else min(len(self.entries) - 1, idx + 1)
-        row = next_idx * 2
-        self.results_list.selection_clear(0, "end")
-        self.results_list.selection_set(row)
-        self.results_list.see(row + 1)
-        self.status_lbl.configure(text=self.entries[next_idx].jump_action.display_hint)
+        next_idx = 0 if self._selected_idx is None else min(len(self.entries) - 1, self._selected_idx + 1)
+        self._select_index(next_idx)
         return "break"
 
     def _on_move_up(self, _event: Any = None) -> str:
         if not self.entries:
             return "break"
-        idx = self._selected_entry_index()
-        prev_idx = 0 if idx is None else max(0, idx - 1)
-        row = prev_idx * 2
-        self.results_list.selection_clear(0, "end")
-        self.results_list.selection_set(row)
-        self.results_list.see(row)
-        self.status_lbl.configure(text=self.entries[prev_idx].jump_action.display_hint)
+        prev_idx = 0 if self._selected_idx is None else max(0, self._selected_idx - 1)
+        self._select_index(prev_idx)
         return "break"
 
-    def _on_activate(self, _event: Any = None) -> str:
-        idx = self._selected_entry_index()
-        if idx is not None and 0 <= idx < len(self.entries):
+    def _activate_index(self, idx: int) -> None:
+        if 0 <= idx < len(self.entries):
+            self._select_index(idx)
             self.controller.activate(self.entries[idx])
             self.hide()
+
+    def _on_activate(self, _event: Any = None) -> str:
+        if self._selected_idx is not None and 0 <= self._selected_idx < len(self.entries):
+            self._activate_index(self._selected_idx)
         return "break"
 
+    def request_stop(self) -> None:
+        """Request clean exit from the tkinter mainloop."""
+        self._stop_requested = True
+        try:
+            self.root.after_idle(self.root.quit)
+        except Exception:
+            pass
+
+    def _heartbeat(self) -> None:
+        """Periodic 200ms heartbeat so Python signal handlers (Ctrl+C) wake mainloop."""
+        if self._stop_requested:
+            try:
+                self.root.quit()
+            except Exception:
+                pass
+            return
+        self._heartbeat_id = self.root.after(200, self._heartbeat)
+
     def run(self) -> None:
+        is_main = threading.current_thread() is threading.main_thread()
+        prev_sigint = signal.getsignal(signal.SIGINT) if is_main else None
+
+        def _handle_sigint(_signum: int, _frame: Any) -> None:
+            self.request_stop()
+
+        if is_main:
+            signal.signal(signal.SIGINT, _handle_sigint)
+
+        self._stop_requested = False
+        self._heartbeat_id = self.root.after(200, self._heartbeat)
         try:
             self.root.mainloop()
         finally:
+            if self._heartbeat_id is not None:
+                try:
+                    self.root.after_cancel(self._heartbeat_id)
+                except Exception:
+                    pass
+                self._heartbeat_id = None
+            if self._search_after_id is not None:
+                try:
+                    self.root.after_cancel(self._search_after_id)
+                except Exception:
+                    pass
+                self._search_after_id = None
+            if is_main and prev_sigint is not None:
+                signal.signal(signal.SIGINT, prev_sigint)
             self.shutdown()
 
     def shutdown(self) -> None:

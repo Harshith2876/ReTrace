@@ -94,7 +94,13 @@ def test_default_vlm_disabled_and_allowed_apps_filtering(tmp_path) -> None:
         assert cfg.recall.hotkey == "alt+space"
         assert cfg.recall.top_k == 5
         assert cfg.recall.expand_neighbors is True
-        assert "chrome.exe" in cfg.capture.allowed_apps
+        # Open-testing defaults capture all apps and bypass media/privacy filters
+        assert cfg.capture.allowed_apps == []
+        assert cfg.capture.bypass_media_filter is True
+        assert cfg.privacy.bypass_privacy_gate is True
+
+        # Enable explicit app allowlist to test Stage 0 filtering
+        cfg.capture.allowed_apps = ["chrome.exe", "code.exe"]
 
         frame = _make_frame(50, 0)
         spy_vlm = _SpyVLM()
@@ -187,6 +193,48 @@ def test_source_jump_resolution_and_mocked_execution() -> None:
     assert execute_jump(act_none, url_opener=opened_urls.append, file_opener=opened_files.append) is False
 
 
+def test_chromium_url_normalization_and_source_jump() -> None:
+    from ghosttrace.extractors.uia_windows import (
+        clean_ui_text_lines,
+        normalize_browser_url,
+        normalize_source_metadata,
+    )
+
+    # Scheme-less domain/path is normalized with https://
+    assert (
+        normalize_browser_url("github.com/Harshith2876/Traceback")
+        == "https://github.com/Harshith2876/Traceback"
+    )
+    assert (
+        normalize_browser_url("myntra.com/shirts/roadster-shirt/1234/buy")
+        == "https://myntra.com/shirts/roadster-shirt/1234/buy"
+    )
+    assert normalize_browser_url("C:/Users/admin/notes.txt") == "file:///C:/Users/admin/notes.txt"
+    # Internal browser pages are ignored
+    assert normalize_browser_url("chrome://settings") is None
+    assert normalize_browser_url("edge://flags") is None
+
+    # Noisy taskbar clock/input and browser chrome tokens are stripped cleanly
+    cleaned = clean_ui_text_lines(
+        ["New Tab", "Address and search bar", "ENG IN 4:59 PM 11/30/2026", "Product Details"],
+        is_browser=True,
+    )
+    assert cleaned == "Product Details"
+
+    uri, _ = normalize_source_metadata(
+        "Harshith2876/Traceback - Google Chrome",
+        raw_uri="github.com/Harshith2876/Traceback",
+    )
+    assert uri == "https://github.com/Harshith2876/Traceback"
+
+    opened_urls: list[str] = []
+    act = resolve_jump_target(uri, None)
+    assert act.kind == "web_url"
+    assert act.target == "https://github.com/Harshith2876/Traceback"
+    assert execute_jump(act, url_opener=opened_urls.append) is True
+    assert opened_urls == ["https://github.com/Harshith2876/Traceback"]
+
+
 def test_spotlight_controller_and_mock_win32_hotkey_listener(tmp_path) -> None:
     db_path = tmp_path / "spotlight.sqlite3"
     conn = init_db(db_path)
@@ -217,10 +265,27 @@ def test_spotlight_controller_and_mock_win32_hotkey_listener(tmp_path) -> None:
         entries = controller.search("concurrent readers")
         assert len(entries) == 1
         header, detail = entries[0].format_lines()
-        assert "chrome.exe" in header
-        assert "https://sqlite.org/wal.html" in detail
+        assert "Chrome" in header
+        assert "Write-Ahead Logging" in header
+        assert "sqlite.org/wal.html" in detail
+        assert entries[0].friendly_app == "Chrome"
+        assert entries[0].short_link == "↗ sqlite.org/wal.html"
+        assert entries[0].source_uri == "https://sqlite.org/wal.html"
+        assert "concurrent readers" in entries[0].full_text
         assert controller.activate(entries[0]) is True
         assert jumped == ["https://sqlite.org/wal.html"]
+
+        # Verify headless formatting helpers
+        from ghosttrace.ui.hotkey_bar import (
+            format_card_time,
+            friendly_app_name,
+            shorten_source_link,
+        )
+
+        assert friendly_app_name("code.exe") == "VS Code"
+        assert friendly_app_name("windowsterminal.exe") == "Terminal"
+        assert " • " in format_card_time(t0)
+        assert shorten_source_link(resolve_jump_target(None, None)) == "No link"
     finally:
         conn.close()
 
@@ -490,3 +555,119 @@ def test_create_embedder_fastembed_mock_fallback_and_mixed_dim_search(tmp_path, 
         assert bm25_hits[0].matched_chunks[0].vector_rank is None
     finally:
         conn.close()
+
+
+def test_three_layer_browser_url_extraction() -> None:
+    from ghosttrace.extractors.uia_windows import (
+        WindowsUIAProvider,
+        extract_url_from_text_fallback,
+    )
+
+    class _ValuePat:
+        def __init__(self, value: str) -> None:
+            self.Value = value
+
+    class _FakeCtrl:
+        def __init__(self, value: str | None, *, exists: bool = True) -> None:
+            self._value = value
+            self._exists = exists
+
+        def Exists(self, _wait: float = 0.0, _interval: float = 0.0) -> bool:
+            return self._exists
+
+        def GetValuePattern(self):
+            return _ValuePat(self._value or "")
+
+    # Layer 1: DocumentControl ValuePattern returns https:// URL directly
+    class _WinLayer1:
+        def DocumentControl(self, **_kwargs):
+            return _FakeCtrl("https://www.myntra.com/shirts/roadster/123/buy")
+
+        def EditControl(self, **_kwargs):
+            return _FakeCtrl(None, exists=False)
+
+    url1, layer1 = WindowsUIAProvider._extract_browser_url_layers_1_2(_WinLayer1())
+    assert url1 == "https://www.myntra.com/shirts/roadster/123/buy"
+    assert layer1 == "layer1_document"
+
+    # Layer 2: DocumentControl misses, Omnibox EditControl returns scheme-less domain/path
+    class _WinLayer2:
+        def DocumentControl(self, **_kwargs):
+            return _FakeCtrl(None, exists=False)
+
+        def EditControl(self, **kwargs):
+            if kwargs.get("Name") == "Address and search bar":
+                return _FakeCtrl("myntra.com/shirts/roadster/123/buy")
+            return _FakeCtrl(None, exists=False)
+
+    url2, layer2 = WindowsUIAProvider._extract_browser_url_layers_1_2(_WinLayer2())
+    assert url2 == "https://myntra.com/shirts/roadster/123/buy"
+    assert layer2 == "layer2_omnibox"
+
+    # Layer 3: Text/OCR URL fallback extracts and normalizes non-internal domain/path
+    url3 = extract_url_from_text_fallback(
+        "Best Price: Rs. 359\nmyntra.com/shirts/roadster-shirt/1234/buy\nCoupon: MYNTRASAVE"
+    )
+    assert url3 == "https://myntra.com/shirts/roadster-shirt/1234/buy"
+    assert extract_url_from_text_fallback("chrome://settings/privacy") is None
+
+
+def test_desktop_program_manager_filtered_and_spotlight_layout_modes(tmp_path) -> None:
+    from datetime import datetime
+    from ghosttrace.ui.hotkey_bar import (
+        clean_display_title,
+        compute_spotlight_geometry,
+        format_card_time,
+    )
+
+    db_path = tmp_path / "shell_filter.sqlite3"
+    conn = init_db(db_path)
+    try:
+        cfg = load_config(db_path_override=db_path)
+        pipeline = IngestionPipeline(
+            conn,
+            config=cfg,
+            frame_provider=_FrameProviderStub(_make_frame(50, 1000)),
+            uia_provider=_UIAStub(
+                UIAContext(
+                    app_name="explorer.exe",
+                    window_title="Program Manager",
+                    ui_text="Desktop",
+                )
+            ),
+        )
+        res_prog = pipeline.tick(timestamp_ms=1000)
+        assert res_prog.status == "filtered_app"
+        assert "desktop shell" in res_prog.reason.lower()
+
+        pipeline.uia_provider = _UIAStub(
+            UIAContext(app_name="explorer.exe", window_title="", ui_text="")
+        )
+        assert pipeline.tick(timestamp_ms=2000).status == "filtered_app"
+
+        pipeline.uia_provider = _UIAStub(
+            UIAContext(app_name="explorer.exe", window_title="Task Switching", ui_text="")
+        )
+        assert pipeline.tick(timestamp_ms=3000).status == "filtered_app"
+    finally:
+        conn.close()
+
+    # Mode A: 1/4-screen portrait drawer docked to right edge (~30% width x ~94% height)
+    dw, dh, dx, dy = compute_spotlight_geometry(2560, 1440, "drawer")
+    assert dw == int(2560 * 0.30)
+    assert dh == int(1440 * 0.94)
+    assert dx > 2560 // 2
+    assert dx + dw < 2560
+    assert dy >= 0
+
+    # Mode B: Fullscreen workspace (~96% width x ~94% height centered)
+    fw, fh, fx, fy = compute_spotlight_geometry(2560, 1440, "fullscreen")
+    assert fw == int(2560 * 0.96)
+    assert fh == int(1440 * 0.94)
+    assert fx == (2560 - fw) // 2
+    assert fy == (1440 - fh) // 2
+
+    # Display helpers
+    assert clean_display_title("Roadster Shirt - Google Chrome") == "Roadster Shirt"
+    ref_dt = datetime(2026, 11, 30, 18, 30, 0)
+    assert "Today" in format_card_time(int(ref_dt.timestamp() * 1000), now_dt=ref_dt)

@@ -157,3 +157,22 @@ def test_drops_unlabelled_high_entropy_secret() -> None:
     )
     assert decision.allowed is False
     assert decision.matched_rule == "high_entropy_secret"
+
+
+def test_allows_long_ecommerce_urls_with_analytics_and_slugs() -> None:
+    myntra_url = (
+        "https://www.myntra.com/shirts/roadster/roadster-men-navy-blue-checked-casual-shirt/"
+        "12345678/buy?utm_source=X9kL2mP4qR7tV5wZ1bN6jH0eD8yU&qid=9f8e7d6c5b4a321098765432"
+    )
+    amazon_url = (
+        "https://www.amazon.in/dp/B09V3KXJPB/ref=sr_1_1_sspa"
+        "?crid=3K8F9L2M1N0P4Q5R6S7T8U9V0W&sprefix=laptop_9a8b7c6d5e4f3g2h1i"
+    )
+    for url in (myntra_url, amazon_url):
+        decision = evaluate_privacy(
+            app_name="chrome.exe",
+            window_title="Shopping - Google Chrome",
+            source_uri=url,
+            extracted_text=f"Viewing product page {url}",
+        )
+        assert decision.allowed is True, f"Unexpectedly blocked e-commerce URL: {decision.reason}"

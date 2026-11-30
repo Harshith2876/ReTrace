@@ -51,6 +51,37 @@ def _domain_matches(host: str, blocked_domain: str) -> bool:
     return host == domain or host.endswith(f".{domain}")
 
 
+_SECRET_PREFIXES = (
+    "sk-",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "akia",
+    "asia",
+    "xoxb-",
+    "xoxp-",
+    "aiza",
+    "eyj",
+    "-----begin",
+)
+
+_SECRET_CONTEXT_RE = re.compile(
+    r"(?:^|[\s;,&?\"'])(?:api[_-]?key|apikey|token|secret|password|passwd|pwd|auth(?:orization)?|bearer|private[_-]?key|access[_-]?key|client[_-]?secret|credentials|[a-z0-9_]*_token|[a-z0-9_]*_secret|[a-z0-9_]*_key)\s*(?:=|:|\s)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _has_secret_context(text: str, start_idx: int, token: str) -> bool:
+    """Return True if ``token`` has a known secret prefix or secret assignment/header context."""
+    lower_tok = token.lower()
+    if lower_tok.startswith(_SECRET_PREFIXES):
+        return True
+    prefix_window = text[max(0, start_idx - 48) : start_idx]
+    return bool(_SECRET_CONTEXT_RE.search(prefix_window))
+
+
 def _is_high_entropy_secret(
     token: str,
     threshold: float,
@@ -135,8 +166,20 @@ def evaluate_privacy(
                     matched_rule=f"secret_pattern:{pattern}",
                 )
 
-        for token in re.findall(r"[A-Za-z0-9+/=_-]+", text):
-            if _is_high_entropy_secret(
+        for match in re.finditer(r"[A-Za-z0-9+/=_-]+", text):
+            raw_token = match.group(0)
+            if "=" in raw_token and not raw_token.endswith("="):
+                key_part, candidate = raw_token.split("=", 1)
+                context_prefix = f"{text[max(0, match.start() - 32) : match.start()]}{key_part}="
+                has_ctx = candidate.lower().startswith(_SECRET_PREFIXES) or bool(
+                    _SECRET_CONTEXT_RE.search(context_prefix)
+                )
+                token = candidate
+            else:
+                token = raw_token
+                has_ctx = _has_secret_context(text, match.start(), token)
+
+            if has_ctx and _is_high_entropy_secret(
                 token,
                 threshold=cfg.entropy_threshold,
                 min_length=cfg.min_entropy_token_length,

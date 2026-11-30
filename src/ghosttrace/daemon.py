@@ -2,14 +2,51 @@
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
 import sqlite3
+import sys
 import threading
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 from ghosttrace.config import GhostTraceConfig, load_config
 from ghosttrace.pipeline import IngestionPipeline, TickResult
 from ghosttrace.storage.db import init_db
+
+
+@contextlib.contextmanager
+def _windows_com_context() -> Iterator[None]:
+    """Initialize Windows COM/UIA for the current worker thread and clean up on exit."""
+    if sys.platform != "win32":
+        yield
+        return
+
+    try:
+        import uiautomation as auto  # type: ignore[import-not-found]
+
+        with auto.UIAutomationInitializerInThread():
+            yield
+        return
+    except Exception:
+        pass
+
+    ole32 = getattr(getattr(ctypes, "windll", None), "ole32", None)
+    coinit_ok = False
+    if ole32 is not None:
+        try:
+            hr = ole32.CoInitialize(None)
+            coinit_ok = hr in (0, 1)
+        except Exception:
+            coinit_ok = False
+    try:
+        yield
+    finally:
+        if coinit_ok and ole32 is not None:
+            try:
+                ole32.CoUninitialize()
+            except Exception:
+                pass
 
 
 class CaptureDaemon:
@@ -24,12 +61,14 @@ class CaptureDaemon:
         pipeline_factory: Callable[[sqlite3.Connection, GhostTraceConfig], IngestionPipeline]
         | None = None,
         on_tick: Callable[[TickResult], None] | None = None,
+        on_error: Callable[[Exception], None] | None = None,
     ) -> None:
         self.db_path = db_path
         self.config = config if config is not None else load_config()
         self.poll_interval_s = max(0.01, poll_interval_s)
         self.pipeline_factory = pipeline_factory
         self.on_tick = on_tick
+        self.on_error = on_error
 
         self._stop_event = threading.Event()
         self._pause_event = threading.Event()
@@ -76,32 +115,40 @@ class CaptureDaemon:
             self._thread.join(timeout=timeout)
 
     def _run_loop(self) -> None:
-        conn = init_db(self.db_path)
-        try:
-            pipeline = (
-                self.pipeline_factory(conn, self.config)
-                if self.pipeline_factory is not None
-                else IngestionPipeline(conn, config=self.config)
-            )
-            while not self._stop_event.is_set():
-                if self._pause_event.is_set():
+        with _windows_com_context():
+            conn = init_db(self.db_path)
+            try:
+                pipeline = (
+                    self.pipeline_factory(conn, self.config)
+                    if self.pipeline_factory is not None
+                    else IngestionPipeline(conn, config=self.config)
+                )
+                while not self._stop_event.is_set():
+                    if self._pause_event.is_set():
+                        self._stop_event.wait(self.poll_interval_s)
+                        continue
+
+                    try:
+                        result = pipeline.tick()
+                        with self._lock:
+                            self.tick_count += 1
+                            if result.status == "indexed":
+                                self.indexed_count += 1
+                            self.last_result = result
+                            self.last_error = None
+                        if self.on_tick is not None:
+                            self.on_tick(result)
+                    except Exception as exc:
+                        with self._lock:
+                            self.last_error = repr(exc)
+                        if self.on_error is not None:
+                            try:
+                                self.on_error(exc)
+                            except Exception:
+                                pass
+                        else:
+                            print(f"[ERROR] tick failed: {exc}", flush=True)
+
                     self._stop_event.wait(self.poll_interval_s)
-                    continue
-
-                try:
-                    result = pipeline.tick()
-                    with self._lock:
-                        self.tick_count += 1
-                        if result.status == "indexed":
-                            self.indexed_count += 1
-                        self.last_result = result
-                        self.last_error = None
-                    if self.on_tick is not None:
-                        self.on_tick(result)
-                except Exception as exc:
-                    with self._lock:
-                        self.last_error = repr(exc)
-
-                self._stop_event.wait(self.poll_interval_s)
-        finally:
-            conn.close()
+            finally:
+                conn.close()
