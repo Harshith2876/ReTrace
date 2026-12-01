@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from pathlib import Path
-from typing import Any, Literal, Sequence
+from typing import Any, Iterator, Literal, Sequence
 
 from pydantic import BaseModel
 
@@ -100,16 +101,139 @@ END;
 """
 
 
+class _MaterializedCursor:
+    """Thread-safe materialized cursor whose rows are fetched atomically under ``RLock``."""
+
+    def __init__(self, cursor: sqlite3.Cursor) -> None:
+        self.description = cursor.description
+        self.rowcount = cursor.rowcount
+        self.lastrowid = cursor.lastrowid
+        self.arraysize = cursor.arraysize
+        self._rows: list[Any] = cursor.fetchall() if cursor.description is not None else []
+        self._idx = 0
+
+    def fetchone(self) -> Any:
+        if self._idx >= len(self._rows):
+            return None
+        row = self._rows[self._idx]
+        self._idx += 1
+        return row
+
+    def fetchmany(self, size: int | None = None) -> list[Any]:
+        n = self.arraysize if size is None else size
+        if n <= 0:
+            return []
+        chunk = self._rows[self._idx : self._idx + n]
+        self._idx += len(chunk)
+        return chunk
+
+    def fetchall(self) -> list[Any]:
+        rest = self._rows[self._idx :]
+        self._idx = len(self._rows)
+        return rest
+
+    def __iter__(self) -> Iterator[Any]:
+        while self._idx < len(self._rows):
+            yield self._rows[self._idx]
+            self._idx += 1
+
+    def close(self) -> None:
+        pass
+
+
+class _LockedConnection(sqlite3.Connection):
+    """Thread-safe ``sqlite3.Connection`` subclass guarded by a re-entrant ``RLock``."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._lock = threading.RLock()
+
+    @property
+    def lock(self) -> threading.RLock:
+        return self._lock
+
+    def __enter__(self) -> _LockedConnection:
+        self._lock.acquire()
+        try:
+            super().__enter__()
+            return self
+        except BaseException:
+            self._lock.release()
+            raise
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> Any:
+        try:
+            return super().__exit__(exc_type, exc_val, exc_tb)
+        finally:
+            self._lock.release()
+
+    def execute(self, sql: str, parameters: Any = ()) -> Any:
+        with self._lock:
+            cur = super().execute(sql, parameters)
+            try:
+                return _MaterializedCursor(cur)
+            finally:
+                cur.close()
+
+    def executemany(self, sql: str, seq_of_parameters: Any) -> Any:
+        with self._lock:
+            cur = super().executemany(sql, seq_of_parameters)
+            try:
+                return _MaterializedCursor(cur)
+            finally:
+                cur.close()
+
+    def executescript(self, sql_script: str) -> Any:
+        with self._lock:
+            cur = super().executescript(sql_script)
+            try:
+                return _MaterializedCursor(cur)
+            finally:
+                cur.close()
+
+    def commit(self) -> None:
+        with self._lock:
+            super().commit()
+
+    def rollback(self) -> None:
+        with self._lock:
+            super().rollback()
+
+    def close(self) -> None:
+        with self._lock:
+            super().close()
+
+
+def resolve_db_path_from_conn(conn: sqlite3.Connection) -> Path | None:
+    """Resolve the filesystem database path from an open SQLite connection, or None."""
+    try:
+        rows = conn.execute("PRAGMA database_list").fetchall()
+        for row in rows:
+            name = row["name"] if isinstance(row, sqlite3.Row) else row[1]
+            file_path = row["file"] if isinstance(row, sqlite3.Row) else row[2]
+            if name == "main" and file_path:
+                return Path(str(file_path))
+    except Exception:
+        pass
+    return None
+
+
 def connect_db(db_path: str | Path) -> sqlite3.Connection:
-    """Open a SQLite connection with WAL mode and foreign keys enabled."""
+    """Open a thread-safe SQLite connection with WAL mode, NORMAL sync, and busy timeout."""
     db_str = str(db_path)
     if db_str != ":memory:":
         Path(db_str).parent.mkdir(parents=True, exist_ok=True)
 
-    conn = sqlite3.connect(db_str)
+    conn = sqlite3.connect(
+        db_str,
+        timeout=10.0,
+        check_same_thread=False,
+        factory=_LockedConnection,
+    )
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout = 5000;")
     conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA synchronous = NORMAL;")
+    conn.execute("PRAGMA busy_timeout = 5000;")
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 

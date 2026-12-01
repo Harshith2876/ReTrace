@@ -774,7 +774,9 @@ def test_daemon_pauses_completely_while_spotlight_ui_active(tmp_path) -> None:
     # Verify SpotlightPopupApp show() / hide() / toggle() controls ui_active_event
     conn = init_db(db_path)
     try:
-        controller = SpotlightController(HybridSearcher(conn))
+        controller = SpotlightController(
+            HybridSearcher(conn, embedder=HashProjectionEmbedder(dim=128))
+        )
         ui_event = threading.Event()
         app = SpotlightPopupApp(
             controller,
@@ -794,5 +796,123 @@ def test_daemon_pauses_completely_while_spotlight_ui_active(tmp_path) -> None:
         finally:
             app.shutdown()
             assert ui_event.is_set() is False
+    finally:
+        conn.close()
+
+
+def test_spotlight_unpinned_default_pin_toggle_and_two_step_enter(tmp_path) -> None:
+    from types import SimpleNamespace
+
+    from ghosttrace.ui.hotkey_bar import SpotlightPopupApp
+
+    db_path = tmp_path / "spotlight_ui.db"
+    conn = init_db(db_path)
+    try:
+        tracker = SessionTracker(conn)
+        t0 = 1_700_000_000_000
+        sess = tracker.get_or_create_session("chrome.exe", "Myntra", t0)
+        indexer = CaptureIndexer(
+            conn,
+            embedder=HashProjectionEmbedder(dim=128),
+            config=IndexingConfig(embedding_backend="hash", embedding_dim=128),
+        )
+        indexer.index_capture(
+            CaptureRecord(
+                capture_id="cap_shoes",
+                session_id=sess.session_id,
+                captured_at_ms=t0 + 10_000,
+                app_name="chrome.exe",
+                window_title="Myntra Running Shoes",
+                source_uri="https://www.myntra.com/shoes/1",
+                extraction_route="uia",
+            ),
+            ui_text="Myntra running shoes Rs 1199 MRP 2799",
+            skip_duplicates=False,
+        )
+        indexer.index_capture(
+            CaptureRecord(
+                capture_id="cap_shirts",
+                session_id=sess.session_id,
+                captured_at_ms=t0 + 20_000,
+                app_name="chrome.exe",
+                window_title="Myntra Casual Shirts",
+                source_uri="https://www.myntra.com/shirts/2",
+                extraction_route="uia",
+            ),
+            ui_text="Myntra casual cotton shirts Rs 899",
+            skip_duplicates=False,
+        )
+
+        controller = SpotlightController(
+            HybridSearcher(conn, embedder=HashProjectionEmbedder(dim=128))
+        )
+        jumped: list[str] = []
+        controller.activate = lambda entry: jumped.append(entry.capture_id) or True  # type: ignore[method-assign]
+
+        app = SpotlightPopupApp(controller, enable_global_hotkey=False)
+        try:
+            # 1. Default unpinned (-topmost False) + Pin toggle + show() preserves pin state
+            assert app._pinned is False
+            assert bool(app.root.attributes("-topmost")) is False
+            assert app.pin_btn.cget("text") == "Pin"
+
+            app.show()
+            assert app._pinned is False
+            assert bool(app.root.attributes("-topmost")) is False
+
+            app.toggle_pin()
+            assert app._pinned is True
+            assert bool(app.root.attributes("-topmost")) is True
+            assert app.pin_btn.cget("text") == "Pinned"
+
+            app.toggle_pin()
+            assert app._pinned is False
+            assert bool(app.root.attributes("-topmost")) is False
+            assert app.pin_btn.cget("text") == "Pin"
+
+            # 2. Mouse drag updates docked drawer position cleanly
+            app._on_drag_start(SimpleNamespace(x_root=500, y_root=100))
+            app._on_drag_motion(SimpleNamespace(x_root=560, y_root=145))
+            app._on_drag_end(SimpleNamespace(x_root=560, y_root=145))
+            assert app._custom_drawer_pos is not None
+
+            # 3. Two-step Enter: typing sets _results_confirmed_for_query=False;
+            #    1st Enter cancels debounce, runs immediate search, selects card 0, does NOT jump;
+            #    2nd Enter launches selected card.
+            app.query_var.set("myntra")
+            app._on_query_key_release(SimpleNamespace(keysym="a"))
+            assert app._results_confirmed_for_query is False
+            assert app._search_after_id is not None
+
+            app._on_return_key()
+            assert app._search_after_id is None
+            assert app._results_confirmed_for_query is True
+            assert len(app.entries) == 2
+            assert app._selected_idx == 0
+            assert jumped == []
+
+            app._on_return_key()
+            assert len(jumped) == 1
+            assert jumped[0] == app.entries[0].capture_id
+
+            # 4. Arrow navigation confirms results so Enter opens the highlighted card
+            app.query_var.set("myntra")
+            app._on_query_key_release(SimpleNamespace(keysym="a"))
+            app._on_return_key()
+            assert jumped == [app.entries[0].capture_id]
+            app._on_move_down()
+            assert app._selected_idx == 1
+            assert app._results_confirmed_for_query is True
+            app._on_return_key()
+            assert len(jumped) == 2
+            assert jumped[1] == app.entries[1].capture_id
+
+            # 5. Open Source button (_on_activate) opens immediately even before Enter confirmation
+            app._execute_immediate_search(reset_window=True)
+            app._results_confirmed_for_query = False
+            app._on_activate()
+            assert len(jumped) == 3
+        finally:
+            app.shutdown()
     finally:
         conn.close()

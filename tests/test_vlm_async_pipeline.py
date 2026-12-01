@@ -579,9 +579,34 @@ def test_on_demand_summarize_text_snapshot_caches_into_sqlite(tmp_path, monkeypa
         assert hydrated is not None
         assert hydrated.on_demand_summary == summary_1
 
-        # Exercise SpotlightPopupApp monochrome Summarize button asynchronously without freezing UI
+        # Exercise SpotlightPopupApp monochrome Summarize button asynchronously via root.after
         import time
         from ghosttrace.ui.hotkey_bar import SpotlightPopupApp
+
+        def _pump_tk_until(root, predicate, timeout_s: float = 3.0) -> bool:
+            deadline = time.monotonic() + timeout_s
+            matched = False
+
+            def _poll() -> None:
+                nonlocal matched
+                if predicate():
+                    matched = True
+                    root.quit()
+                    return
+                if time.monotonic() >= deadline:
+                    root.quit()
+                    return
+                root.after(15, _poll)
+
+            aid = root.after(15, _poll)
+            try:
+                root.mainloop()
+            finally:
+                try:
+                    root.after_cancel(aid)
+                except Exception:
+                    pass
+            return matched
 
         indexer.index_capture(
             CaptureRecord(
@@ -601,18 +626,21 @@ def test_on_demand_summarize_text_snapshot_caches_into_sqlite(tmp_path, monkeypa
         )
         try:
             app._perform_search(reset_window=True)
-            assert app.entries[0].capture_id == "cap_ui_btn"
+            assert _pump_tk_until(
+                app.root,
+                lambda: bool(app.entries) and app.entries[0].capture_id == "cap_ui_btn",
+            )
             assert app.summarize_btn.cget("text") == "Summarize"
             assert str(app.summarize_btn.cget("state")) == "normal"
 
             app._on_summarize()
-            deadline = time.monotonic() + 3.0
-            while time.monotonic() < deadline:
-                app._drain_summary_results()
-                app.root.update()
-                if app._summarizing_capture_id is None and app.entries[0].on_demand_summary:
-                    break
-                time.sleep(0.01)
+            assert _pump_tk_until(
+                app.root,
+                lambda: (
+                    app._summarizing_capture_id is None
+                    and app.entries[0].on_demand_summary is not None
+                ),
+            )
 
             assert app.entries[0].on_demand_summary is not None
             assert "── AI Summary ──" in app.detail_text.get("1.0", "end")
@@ -623,16 +651,13 @@ def test_on_demand_summarize_text_snapshot_caches_into_sqlite(tmp_path, monkeypa
             prev_calls = len(ollama_calls)
             app._on_summarize_shift_press()
             app._on_summarize()
-            deadline = time.monotonic() + 3.0
-            while time.monotonic() < deadline:
-                app._drain_summary_results()
-                app.root.update()
-                if (
+            assert _pump_tk_until(
+                app.root,
+                lambda: (
                     app._summarizing_capture_id is None
                     and "Regenerated summary" in (app.entries[0].on_demand_summary or "")
-                ):
-                    break
-                time.sleep(0.01)
+                ),
+            )
 
             assert len(ollama_calls) == prev_calls + 1
             assert "Regenerated summary" in (app.entries[0].on_demand_summary or "")
@@ -748,5 +773,193 @@ def test_shopping_price_mrp_extraction_and_same_url_scroll_inheritance(tmp_path)
 
         snap_text, _ = controller.build_summary_context(res2.capture_id)
         assert expected_line in snap_text
+    finally:
+        conn.close()
+
+
+def test_ui_debounced_async_search_stale_cancel_enter_and_sqlite_concurrency(tmp_path) -> None:
+    import time
+    from ghosttrace.ui.hotkey_bar import SpotlightPopupApp
+
+    def _pump_tk_until(root, predicate, timeout_s: float = 3.0) -> bool:
+        deadline = time.monotonic() + timeout_s
+        matched = False
+
+        def _poll() -> None:
+            nonlocal matched
+            if predicate():
+                matched = True
+                root.quit()
+                return
+            if time.monotonic() >= deadline:
+                root.quit()
+                return
+            root.after(15, _poll)
+
+        aid = root.after(15, _poll)
+        try:
+            root.mainloop()
+        finally:
+            try:
+                root.after_cancel(aid)
+            except Exception:
+                pass
+        return matched
+
+    db_path = tmp_path / "ui_concurrency.sqlite3"
+    conn = init_db(db_path)
+    try:
+        # Verify thread-safe SQLite PRAGMAs
+        assert str(conn.execute("PRAGMA journal_mode;").fetchone()[0]).lower() == "wal"
+        assert int(conn.execute("PRAGMA synchronous;").fetchone()[0]) == 1  # NORMAL
+        assert int(conn.execute("PRAGMA busy_timeout;").fetchone()[0]) == 5000
+
+        tracker = SessionTracker(conn)
+        indexer = CaptureIndexer(conn)
+        t0 = 1_700_000_000_000
+
+        sess = tracker.get_or_create_session("chrome.exe", "Myntra Shoes", t0)
+        indexer.index_capture(
+            CaptureRecord(
+                capture_id="cap_shoes",
+                session_id=sess.session_id,
+                captured_at_ms=t0,
+                app_name="chrome.exe",
+                window_title="Nike Running Shoes - Myntra",
+                source_uri="https://www.myntra.com/shoes/nike/111/buy",
+                extraction_route="uia",
+            ),
+            ui_text="Nike Pegasus Running Shoes ₹4999",
+            skip_duplicates=False,
+        )
+        indexer.index_capture(
+            CaptureRecord(
+                capture_id="cap_shirts",
+                session_id=sess.session_id,
+                captured_at_ms=t0 + 10_000,
+                app_name="chrome.exe",
+                window_title="Roadster Casual Shirts - Myntra",
+                source_uri="https://www.myntra.com/shirts/roadster/222/buy",
+                extraction_route="uia",
+            ),
+            ui_text="Roadster Cotton Shirts ₹1199",
+            skip_duplicates=False,
+        )
+
+        # Concurrent multi-thread SQLite reads & writes via shared RLock-protected conn
+        thread_errors: list[Exception] = []
+
+        def _reader_worker() -> None:
+            try:
+                s = HybridSearcher(conn, embedder=indexer.embedder)
+                for _ in range(15):
+                    s.search("shoes")
+            except Exception as exc:
+                thread_errors.append(exc)
+
+        def _writer_worker(idx_base: int) -> None:
+            try:
+                for j in range(5):
+                    cid = f"cap_conc_{idx_base}_{j}"
+                    indexer.index_capture(
+                        CaptureRecord(
+                            capture_id=cid,
+                            session_id=sess.session_id,
+                            captured_at_ms=t0 + 20_000 + idx_base * 100 + j,
+                            app_name="chrome.exe",
+                            window_title=f"Concurrent Tab {cid}",
+                            extraction_route="uia",
+                        ),
+                        ui_text=f"Concurrent write test {cid}",
+                        skip_duplicates=False,
+                    )
+            except Exception as exc:
+                thread_errors.append(exc)
+
+        workers = [
+            threading.Thread(target=_reader_worker),
+            threading.Thread(target=_reader_worker),
+            threading.Thread(target=_writer_worker, args=(1,)),
+            threading.Thread(target=_writer_worker, args=(2,)),
+        ]
+        for w in workers:
+            w.start()
+        for w in workers:
+            w.join(timeout=5.0)
+        assert thread_errors == []
+
+        # Slow summarizer to verify _summarize_req_id cancels cleanly on card switch
+        summarize_started = threading.Event()
+        summarize_release = threading.Event()
+        jumped_targets: list[str] = []
+
+        def _slow_summarizer(text: str, _ctx: str) -> str:
+            summarize_started.set()
+            summarize_release.wait(timeout=3.0)
+            return f"Delayed summary for: {text[:40]}"
+
+        controller = SpotlightController(
+            HybridSearcher(conn, embedder=indexer.embedder),
+            jump_executor=lambda act: jumped_targets.append(act.target or "") or True,
+            summarizer=_slow_summarizer,
+        )
+        app = SpotlightPopupApp(controller, enable_global_hotkey=False)
+        try:
+            # Load initial cards via background search worker
+            app._perform_search(reset_window=True)
+            assert _pump_tk_until(app.root, lambda: len(app.entries) >= 2)
+
+            # Simulate rapid letter-by-letter typing with 220ms debounce
+            phrase = "shoes"
+            scheduled_ids: list[str] = []
+            for i in range(1, len(phrase) + 1):
+                app.query_var.set(phrase[:i])
+                app._on_query_key_release(SimpleNamespace(keysym=phrase[i - 1]))
+                if app._search_after_id is not None:
+                    scheduled_ids.append(app._search_after_id)
+            assert app._search_gen >= len(phrase)
+
+            # Wait for 220ms debounce + background search to populate "shoes" hit
+            assert _pump_tk_until(
+                app.root,
+                lambda: len(app.entries) == 1 and app.entries[0].capture_id == "cap_shoes",
+                timeout_s=3.0,
+            )
+
+            # Pressing Enter while a new search is still loading activates current match safely
+            app.query_var.set("shirts")
+            app._on_query_key_release(SimpleNamespace(keysym="s"))
+            assert app._on_activate() == "break"
+            assert len(jumped_targets) == 1
+            assert jumped_targets[0] == "https://www.myntra.com/shoes/nike/111/buy"
+
+            # Re-open / clear query to show multiple cards, start Summarize on card 0, then switch to card 1
+            app.show()
+            app._clear_query()
+            assert _pump_tk_until(app.root, lambda: len(app.entries) >= 2)
+            card0_id = app.entries[0].capture_id
+            card1_id = app.entries[1].capture_id
+
+            app._on_summarize()
+            assert summarize_started.wait(timeout=2.0)
+            req_before_switch = app._summarize_req_id
+            assert str(app.summarize_btn.cget("state")) == "disabled"
+            assert app.summarize_btn.cget("text") == "Summarizing..."
+
+            # Switch to card 1 while Ollama is still running -> invalidates req_before_switch!
+            app._select_index(1)
+            assert app._summarize_req_id > req_before_switch
+            assert str(app.summarize_btn.cget("state")) == "normal"
+            assert app.summarize_btn.cget("text") == "Summarize"
+
+            # Release delayed worker -> stale result MUST NOT overwrite card 0 or card 1
+            summarize_release.set()
+            assert _pump_tk_until(app.root, lambda: False, timeout_s=0.15) is False
+            assert controller.get_cached_summary(card0_id) is None
+            assert controller.get_cached_summary(card1_id) is None
+            assert app._active_entry is not None and app._active_entry.capture_id == card1_id
+        finally:
+            summarize_release.set()
+            app.shutdown()
     finally:
         conn.close()

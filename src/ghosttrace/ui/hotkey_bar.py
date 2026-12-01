@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ctypes
 import json
-import queue
 import re
 import signal
 import sys
@@ -38,7 +37,7 @@ from ghosttrace.recall.temporal_search import (
     parse_temporal_query,
 )
 from ghosttrace.schemas import CaptureRecord
-from ghosttrace.storage.db import list_timeline_cursor
+from ghosttrace.storage.db import connect_db, list_timeline_cursor, resolve_db_path_from_conn
 from ghosttrace.storage.indexer import (
     format_product_meta_line,
     get_capture_on_demand_summary,
@@ -1299,18 +1298,36 @@ class SpotlightPopupApp:
         self._card_frames: list[Any] = []
         self._pill_buttons: dict[str | None, Any] = {}
         self._visible = False
+        self._pinned = False
+        self._dragging = False
+        self._drag_origin_x = 0
+        self._drag_origin_y = 0
+        self._window_origin_x = 0
+        self._window_origin_y = 0
+        self._custom_drawer_pos: tuple[int, int] | None = None
         self._stop_requested = False
         self._destroyed = False
+        self._summarize_req_id: int = 0
         self._summarizing_capture_id: str | None = None
         self._force_next_summarize: bool = False
-        self._summary_results: queue.SimpleQueue[tuple[str, str, str | None]] = queue.SimpleQueue()
+        self._search_gen: int = 0
+        self._rendered_search_gen: int = 0
+        self._results_confirmed_for_query: bool = False
+        self._search_cv = threading.Condition()
+        self._pending_search: tuple[int, str, str | None, int, int, int] | None = None
         self._heartbeat_id: str | None = None
         self._search_after_id: str | None = None
+        self._search_thread = threading.Thread(
+            target=self._search_worker_loop,
+            name="ghosttrace-ui-search",
+            daemon=True,
+        )
+        self._search_thread.start()
 
         self.root = tk.Tk()
         self.root.title("GhostTrace Recall")
         self.root.overrideredirect(True)
-        self.root.attributes("-topmost", True)
+        self.root.attributes("-topmost", False)
         self.root.configure(bg=_BG_ROOT)
 
         style = ttk.Style(self.root)
@@ -1342,24 +1359,26 @@ class SpotlightPopupApp:
         )
         outer.pack(fill="both", expand=True)
 
-        # Top Header Bar
-        header_bar = tk.Frame(outer, bg=_BG_SURFACE, padx=14, pady=10)
-        header_bar.pack(fill="x")
+        # Top Header Bar (draggable in Side Panel mode)
+        self.header_bar = tk.Frame(outer, bg=_BG_SURFACE, padx=14, pady=10, cursor="fleur")
+        self.header_bar.pack(fill="x")
 
-        title_row = tk.Frame(header_bar, bg=_BG_SURFACE)
-        title_row.pack(fill="x", pady=(0, 8))
+        self.title_row = tk.Frame(self.header_bar, bg=_BG_SURFACE, cursor="fleur")
+        self.title_row.pack(fill="x", pady=(0, 8))
 
-        tk.Label(
-            title_row,
+        self.title_lbl = tk.Label(
+            self.title_row,
             text="GhostTrace",
             bg=_BG_SURFACE,
             fg=_TEXT_PRIMARY,
             font=("Segoe UI", 11, "bold"),
             anchor="w",
-        ).pack(side="left")
+            cursor="fleur",
+        )
+        self.title_lbl.pack(side="left")
 
         self.badge_lbl = tk.Label(
-            title_row,
+            self.title_row,
             text="",
             bg=_PILL_BG,
             fg=_TEXT_SECONDARY,
@@ -1368,11 +1387,12 @@ class SpotlightPopupApp:
             font=("Segoe UI", 8),
             padx=8,
             pady=2,
+            cursor="fleur",
         )
         self.badge_lbl.pack(side="left", padx=(8, 0))
 
         self.mode_btn = tk.Button(
-            title_row,
+            self.title_row,
             text="Expand Fullscreen",
             command=self.toggle_layout_mode,
             bg=_BTN_SECONDARY_BG,
@@ -1389,9 +1409,32 @@ class SpotlightPopupApp:
         )
         self.mode_btn.pack(side="right")
 
+        self.pin_btn = tk.Button(
+            self.title_row,
+            text="Pin",
+            command=self.toggle_pin,
+            bg=_BTN_SECONDARY_BG,
+            fg=_PILL_TEXT,
+            activebackground=_BTN_SECONDARY_HOVER,
+            activeforeground=_TEXT_PRIMARY,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            relief="flat",
+            font=("Segoe UI", 8),
+            padx=8,
+            pady=3,
+            cursor="hand2",
+        )
+        self.pin_btn.pack(side="right", padx=(0, 6))
+
+        for drag_widget in (self.header_bar, self.title_row, self.title_lbl, self.badge_lbl):
+            drag_widget.bind("<ButtonPress-1>", self._on_drag_start)
+            drag_widget.bind("<B1-Motion>", self._on_drag_motion)
+            drag_widget.bind("<ButtonRelease-1>", self._on_drag_end)
+
         # Search input row
         search_row = tk.Frame(
-            header_bar,
+            self.header_bar,
             bg=_BG_ELEVATED,
             highlightbackground=_BORDER_DEFAULT,
             highlightthickness=1,
@@ -1399,6 +1442,7 @@ class SpotlightPopupApp:
         search_row.pack(fill="x")
 
         self.query_var = tk.StringVar()
+        self.query_var.trace_add("write", self._on_query_var_changed)
         entry_wrap = tk.Frame(search_row, bg=_BG_ELEVATED)
         entry_wrap.pack(side="left", fill="x", expand=True)
 
@@ -1446,7 +1490,7 @@ class SpotlightPopupApp:
         self.clear_btn.pack(side="right", padx=6, pady=4)
 
         # Dynamic App Filter Pills row
-        self.pills_frame = tk.Frame(header_bar, bg=_BG_SURFACE)
+        self.pills_frame = tk.Frame(self.header_bar, bg=_BG_SURFACE)
         self.pills_frame.pack(fill="x", pady=(8, 0))
 
         tk.Frame(outer, bg=_BORDER_DEFAULT, height=1).pack(fill="x")
@@ -1800,7 +1844,7 @@ class SpotlightPopupApp:
         self.search_entry.bind("<Up>", self._on_move_up)
         self.search_entry.bind("<Prior>", self._on_page_up)
         self.search_entry.bind("<Next>", self._on_page_down)
-        self.search_entry.bind("<Return>", self._on_activate)
+        self.search_entry.bind("<Return>", self._on_return_key)
         self.root.bind("<Escape>", lambda _e: self.hide())
         self.root.bind("<F11>", lambda _e: self.toggle_layout_mode())
         self.root.bind("<Prior>", self._on_page_up)
@@ -1838,6 +1882,8 @@ class SpotlightPopupApp:
         width, height, pos_x, pos_y = compute_spotlight_geometry(
             screen_w, screen_h, self.layout_mode
         )
+        if self.layout_mode == "drawer" and self._custom_drawer_pos is not None:
+            pos_x, pos_y = self._custom_drawer_pos
         self.root.geometry(f"{width}x{height}+{pos_x}+{pos_y}")
 
         for pane_child in self.paned.panes():
@@ -1845,16 +1891,24 @@ class SpotlightPopupApp:
 
         if self.layout_mode == "fullscreen":
             self.mode_btn.configure(text="Dock Side Panel")
+            drag_cursor = "arrow"
             self.paned.configure(orient="horizontal")
             self.paned.add(self.left_pane, minsize=280, stretch="always")
             self.paned.add(self.right_pane, minsize=380, stretch="always")
             detail_wrap = max(360, int(width * 0.50))
         else:
             self.mode_btn.configure(text="Expand Fullscreen")
+            drag_cursor = "fleur"
             self.paned.configure(orient="vertical")
             self.paned.add(self.left_pane, minsize=130, stretch="always")
             self.paned.add(self.right_pane, minsize=250, stretch="always")
             detail_wrap = max(280, width - 68)
+
+        for w in (self.header_bar, self.title_row, self.title_lbl, self.badge_lbl):
+            try:
+                w.configure(cursor=drag_cursor)
+            except Exception:
+                pass
 
         self.detail_title_lbl.configure(wraplength=detail_wrap)
         self.root.after_idle(self._position_paned_sash)
@@ -1864,6 +1918,51 @@ class SpotlightPopupApp:
             self._render_cards(self.query_var.get())
             if 0 <= current < len(self.entries):
                 self._select_index(current)
+
+    def toggle_pin(self) -> None:
+        """Toggle always-on-top pinning (unpinned by default)."""
+        self._pinned = not self._pinned
+        self.root.attributes("-topmost", self._pinned)
+        if self._pinned:
+            self.pin_btn.configure(
+                text="Pinned",
+                bg=_PILL_ACTIVE_BG,
+                fg=_PILL_ACTIVE_FG,
+                activebackground=_BTN_PRIMARY_HOVER,
+                activeforeground=_PILL_ACTIVE_FG,
+                font=("Segoe UI", 8, "bold"),
+            )
+        else:
+            self.pin_btn.configure(
+                text="Pin",
+                bg=_BTN_SECONDARY_BG,
+                fg=_PILL_TEXT,
+                activebackground=_BTN_SECONDARY_HOVER,
+                activeforeground=_TEXT_PRIMARY,
+                font=("Segoe UI", 8),
+            )
+
+    def _on_drag_start(self, event: Any) -> None:
+        if self.layout_mode != "drawer":
+            return
+        self._dragging = True
+        self._drag_origin_x = int(event.x_root)
+        self._drag_origin_y = int(event.y_root)
+        self._window_origin_x = int(self.root.winfo_x())
+        self._window_origin_y = int(self.root.winfo_y())
+
+    def _on_drag_motion(self, event: Any) -> None:
+        if not self._dragging or self.layout_mode != "drawer":
+            return
+        dx = int(event.x_root) - self._drag_origin_x
+        dy = int(event.y_root) - self._drag_origin_y
+        new_x = self._window_origin_x + dx
+        new_y = self._window_origin_y + dy
+        self._custom_drawer_pos = (new_x, new_y)
+        self.root.geometry(f"+{new_x}+{new_y}")
+
+    def _on_drag_end(self, _event: Any = None) -> None:
+        self._dragging = False
 
     def _position_paned_sash(self) -> None:
         """Position PanedWindow sash cleanly (Inspector >=52% in drawer; higher on 1-2 hits)."""
@@ -2042,6 +2141,7 @@ class SpotlightPopupApp:
             self.ui_active_event.set()
         self._apply_layout_mode()
         self._refresh_header_state()
+        self.root.attributes("-topmost", self._pinned)
         self.root.deiconify()
         self.root.lift()
         self.root.focus_force()
@@ -2052,6 +2152,15 @@ class SpotlightPopupApp:
         self._perform_search(reset_window=True)
 
     def hide(self) -> None:
+        self._summarize_req_id += 1
+        self._summarizing_capture_id = None
+        self._search_gen += 1
+        if self._search_after_id is not None:
+            try:
+                self.root.after_cancel(self._search_after_id)
+            except Exception:
+                pass
+            self._search_after_id = None
         self.root.withdraw()
         self._visible = False
         if self.ui_active_event is not None:
@@ -2063,6 +2172,9 @@ class SpotlightPopupApp:
         else:
             self.show()
 
+    def _on_query_var_changed(self, *_args: Any) -> None:
+        self._results_confirmed_for_query = False
+
     def _on_query_key_release(self, event: Any = None) -> None:
         self._sync_placeholder()
         if event is not None and event.keysym in {
@@ -2073,14 +2185,23 @@ class SpotlightPopupApp:
             "Return",
             "Escape",
             "F11",
+            "Shift_L",
+            "Shift_R",
+            "Control_L",
+            "Control_R",
+            "Alt_L",
+            "Alt_R",
+            "Tab",
         }:
             return
+        self._results_confirmed_for_query = False
+        self._search_gen += 1
         if self._search_after_id is not None:
             try:
                 self.root.after_cancel(self._search_after_id)
             except Exception:
                 pass
-        self._search_after_id = self.root.after(120, lambda: self._perform_search(reset_window=True))
+        self._search_after_id = self.root.after(220, lambda: self._perform_search(reset_window=True))
 
     def _refresh_context_banner(self) -> None:
         ref = self._pagination.temporal_reference or self.controller.last_temporal_reference
@@ -2213,20 +2334,145 @@ class SpotlightPopupApp:
             self._perform_search(reset_window=False)
 
     def _perform_search(self, *, reset_window: bool = True) -> None:
-        self._search_after_id = None
+        if self._search_after_id is not None:
+            try:
+                self.root.after_cancel(self._search_after_id)
+            except Exception:
+                pass
+            self._search_after_id = None
         self._scrubbed_from_idx = None
         self._loading_more = False
         if reset_window:
             self._window_minutes = 30
         query = self.query_var.get()
-        self._pagination = self.controller.start_paginated_query(
+        app_filter = self.active_app_filter
+        win_min = self._window_minutes
+        page_size = self.ui_config.timeline_page_size
+        max_cards = self.ui_config.max_rendered_cards
+
+        self._search_gen += 1
+        gen = self._search_gen
+        try:
+            self.status_lbl.configure(text="Searching...")
+        except Exception:
+            pass
+
+        with self._search_cv:
+            self._pending_search = (gen, query, app_filter, win_min, page_size, max_cards)
+            self._search_cv.notify_all()
+
+    def _search_worker_loop(self) -> None:
+        while True:
+            with self._search_cv:
+                while self._pending_search is None and not self._destroyed:
+                    self._search_cv.wait()
+                if self._destroyed:
+                    self._pending_search = None
+                    break
+                task = self._pending_search
+                self._pending_search = None
+
+            assert task is not None
+            gen, query, app_filter, win_min, page_size, max_cards = task
+            if self._destroyed or gen != self._search_gen:
+                continue
+
+            read_conn = None
+            try:
+                db_path = resolve_db_path_from_conn(self.controller.searcher.conn)
+                if db_path is not None:
+                    read_conn = connect_db(db_path)
+                    read_conn.execute("PRAGMA query_only = ON;")
+                    worker_searcher = HybridSearcher(
+                        read_conn,
+                        embedder=self.controller.searcher.embedder,
+                        config=self.controller.searcher.config,
+                    )
+                    worker_ctrl = SpotlightController(
+                        worker_searcher,
+                        config=self.controller.config,
+                        ui_config=self.controller.ui_config,
+                        vlm_config=self.controller.vlm_config,
+                        scope_label=self.controller.scope_label,
+                    )
+                else:
+                    worker_ctrl = self.controller
+
+                state = worker_ctrl.start_paginated_query(
+                    query,
+                    app_filter=app_filter,
+                    window_minutes=win_min,
+                    page_size=page_size,
+                    max_rendered_cards=max_cards,
+                )
+                temporal_ref = worker_ctrl.last_temporal_reference
+            except Exception:
+                continue
+            finally:
+                if read_conn is not None:
+                    try:
+                        read_conn.close()
+                    except Exception:
+                        pass
+
+            if self._destroyed or gen != self._search_gen:
+                continue
+
+            try:
+                self.root.after(
+                    0,
+                    lambda g=gen, q=query, st=state, ref=temporal_ref: self._apply_search_result(
+                        g, q, st, ref
+                    ),
+                )
+            except Exception:
+                pass
+
+    def _execute_immediate_search(self, *, reset_window: bool = True) -> None:
+        """Synchronously run and display the current query (used on first Enter confirmation)."""
+        if self._search_after_id is not None:
+            try:
+                self.root.after_cancel(self._search_after_id)
+            except Exception:
+                pass
+            self._search_after_id = None
+        self._scrubbed_from_idx = None
+        self._loading_more = False
+        if reset_window:
+            self._window_minutes = 30
+        query = self.query_var.get()
+        self._search_gen += 1
+        gen = self._search_gen
+        with self._search_cv:
+            self._pending_search = None
+
+        state = self.controller.start_paginated_query(
             query,
             app_filter=self.active_app_filter,
             window_minutes=self._window_minutes,
             page_size=self.ui_config.timeline_page_size,
             max_rendered_cards=self.ui_config.max_rendered_cards,
         )
-        self.entries = self._pagination.entries
+        self._rendered_search_gen = gen
+        self._pagination = state
+        self.entries = state.entries
+        self._refresh_context_banner()
+        self._render_cards(query)
+
+    def _apply_search_result(
+        self,
+        gen: int,
+        query: str,
+        state: CardPaginationState,
+        temporal_ref: TemporalReferenceInfo | None,
+    ) -> None:
+        if self._destroyed or gen != self._search_gen:
+            return
+        self._rendered_search_gen = gen
+        self.controller.last_temporal_reference = temporal_ref
+        self.controller.last_temporal_anchor = temporal_ref
+        self._pagination = state
+        self.entries = state.entries
         self._refresh_context_banner()
         self._render_cards(query)
 
@@ -2686,6 +2932,13 @@ class SpotlightPopupApp:
             self.copy_btn.configure(state="disabled")
             self.reveal_btn.pack_forget()
 
+        if (
+            self._summarizing_capture_id is not None
+            and entry.capture_id != self._summarizing_capture_id
+        ):
+            self._summarize_req_id += 1
+            self._summarizing_capture_id = None
+
         if self._summarizing_capture_id == entry.capture_id:
             self.summarize_btn.configure(text="Summarizing...", state="disabled")
         else:
@@ -2763,6 +3016,8 @@ class SpotlightPopupApp:
             return
 
         model_label = self.controller.vlm_config.resolved_summary_model
+        self._summarize_req_id += 1
+        req_id = self._summarize_req_id
         self._summarizing_capture_id = capture_id
         self.summarize_btn.configure(text="Summarizing...", state="disabled")
         self.status_lbl.configure(text=f"Summarizing memory locally with {model_label}...")
@@ -2776,8 +3031,17 @@ class SpotlightPopupApp:
                     err_msg = f"Summary unavailable — check local Ollama ({model_label})."
             except Exception as exc:
                 err_msg = f"Summary failed: {exc}"
-            if not self._destroyed:
-                self._summary_results.put((capture_id, summary_out, err_msg))
+            if self._destroyed or req_id != self._summarize_req_id:
+                return
+            try:
+                self.root.after(
+                    0,
+                    lambda cid=capture_id, rid=req_id, s=summary_out, e=err_msg: self._on_summary_ready(
+                        cid, rid, s, e
+                    ),
+                )
+            except Exception:
+                pass
 
         threading.Thread(
             target=_worker,
@@ -2785,22 +3049,14 @@ class SpotlightPopupApp:
             daemon=True,
         ).start()
 
-    def _drain_summary_results(self) -> None:
-        """Process completed background summary results safely on the Tk main thread."""
-        while not self._summary_results.empty():
-            try:
-                cid, summary_out, err_msg = self._summary_results.get_nowait()
-            except queue.Empty:
-                break
-            self._on_summary_ready(cid, summary_out, err_msg)
-
     def _on_summary_ready(
         self,
         capture_id: str,
+        req_id: int,
         summary: str,
         err_msg: str | None = None,
     ) -> None:
-        if self._destroyed:
+        if self._destroyed or req_id != self._summarize_req_id:
             return
         if self._summarizing_capture_id == capture_id:
             self._summarizing_capture_id = None
@@ -2869,6 +3125,7 @@ class SpotlightPopupApp:
             return "break"
         next_idx = 0 if self._selected_idx is None else min(len(self.entries) - 1, self._selected_idx + 1)
         self._select_index(next_idx)
+        self._results_confirmed_for_query = True
         if next_idx >= len(self.entries) - 2:
             self._maybe_load_more()
         return "break"
@@ -2878,7 +3135,28 @@ class SpotlightPopupApp:
             return "break"
         prev_idx = 0 if self._selected_idx is None else max(0, self._selected_idx - 1)
         self._select_index(prev_idx)
+        self._results_confirmed_for_query = True
         return "break"
+
+    def _on_return_key(self, _event: Any = None) -> str:
+        if not self._results_confirmed_for_query:
+            if self._search_after_id is not None:
+                try:
+                    self.root.after_cancel(self._search_after_id)
+                except Exception:
+                    pass
+                self._search_after_id = None
+            if self._rendered_search_gen != self._search_gen or self._search_gen == 0:
+                self._execute_immediate_search(reset_window=True)
+            elif self.entries and self._selected_idx is None:
+                self._select_index(0)
+            self._results_confirmed_for_query = True
+            if self.entries:
+                self.status_lbl.configure(
+                    text="Results ready — press Enter again to open selected source."
+                )
+            return "break"
+        return self._on_activate()
 
     def _activate_index(self, idx: int) -> None:
         if 0 <= idx < len(self.entries):
@@ -2902,15 +3180,14 @@ class SpotlightPopupApp:
             pass
 
     def _heartbeat(self) -> None:
-        """Periodic 100ms heartbeat to drain async UI results and wake mainloop on Ctrl+C."""
+        """Periodic 150ms heartbeat so Python signal handlers (Ctrl+C) wake mainloop."""
         if self._stop_requested:
             try:
                 self.root.quit()
             except Exception:
                 pass
             return
-        self._drain_summary_results()
-        self._heartbeat_id = self.root.after(100, self._heartbeat)
+        self._heartbeat_id = self.root.after(150, self._heartbeat)
 
     def run(self) -> None:
         is_main = threading.current_thread() is threading.main_thread()
@@ -2923,7 +3200,7 @@ class SpotlightPopupApp:
             signal.signal(signal.SIGINT, _handle_sigint)
 
         self._stop_requested = False
-        self._heartbeat_id = self.root.after(100, self._heartbeat)
+        self._heartbeat_id = self.root.after(150, self._heartbeat)
         try:
             self.root.mainloop()
         finally:
@@ -2945,6 +3222,26 @@ class SpotlightPopupApp:
 
     def shutdown(self) -> None:
         self._destroyed = True
+        self._summarize_req_id += 1
+        self._summarizing_capture_id = None
+        self._search_gen += 1
+        if self._search_after_id is not None:
+            try:
+                self.root.after_cancel(self._search_after_id)
+            except Exception:
+                pass
+            self._search_after_id = None
+        if self._heartbeat_id is not None:
+            try:
+                self.root.after_cancel(self._heartbeat_id)
+            except Exception:
+                pass
+            self._heartbeat_id = None
+        with self._search_cv:
+            self._pending_search = None
+            self._search_cv.notify_all()
+        if self._search_thread.is_alive() and threading.current_thread() is not self._search_thread:
+            self._search_thread.join(timeout=1.5)
         if self.ui_active_event is not None:
             self.ui_active_event.clear()
         if self.hotkey_listener is not None:

@@ -94,6 +94,7 @@ class FastEmbedTextEmbedder:
         self.model_name = model_name
         self.cache_dir = cache_dir
         self._dim: int | None = None
+        self._lock = threading.Lock()
 
     @property
     def dim(self) -> int:
@@ -105,7 +106,8 @@ class FastEmbedTextEmbedder:
     def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
-        raw_vecs = list(self._model.embed(texts))
+        with self._lock:
+            raw_vecs = list(self._model.embed(texts))
         vectors = [
             [float(x) for x in (v.tolist() if hasattr(v, "tolist") else v)]
             for v in raw_vecs
