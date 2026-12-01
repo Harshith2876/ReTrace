@@ -1249,6 +1249,7 @@ class SpotlightPopupApp:
         on_close: Callable[[], None] | None = None,
         initial_mode: LayoutMode = "drawer",
         ui_config: UIConfig | None = None,
+        ui_active_event: threading.Event | None = None,
     ) -> None:
         enable_windows_dpi_awareness()
         import tkinter as tk
@@ -1259,6 +1260,7 @@ class SpotlightPopupApp:
         self.controller = controller
         self.ui_config = ui_config if ui_config is not None else controller.ui_config
         self.on_close = on_close
+        self.ui_active_event = ui_active_event
         self.layout_mode: LayoutMode = initial_mode
         self.active_app_filter: str | None = None
         self.entries: list[SpotlightEntry] = []
@@ -2013,6 +2015,8 @@ class SpotlightPopupApp:
         self.search_entry.focus_set()
 
     def show(self) -> None:
+        if self.ui_active_event is not None:
+            self.ui_active_event.set()
         self._apply_layout_mode()
         self._refresh_header_state()
         self.root.deiconify()
@@ -2027,6 +2031,8 @@ class SpotlightPopupApp:
     def hide(self) -> None:
         self.root.withdraw()
         self._visible = False
+        if self.ui_active_event is not None:
+            self.ui_active_event.clear()
 
     def toggle(self) -> None:
         if self._visible:
@@ -2901,6 +2907,8 @@ class SpotlightPopupApp:
 
     def shutdown(self) -> None:
         self._destroyed = True
+        if self.ui_active_event is not None:
+            self.ui_active_event.clear()
         if self.hotkey_listener is not None:
             self.hotkey_listener.stop()
         if self.on_close is not None:

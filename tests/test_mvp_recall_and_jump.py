@@ -701,3 +701,98 @@ def test_desktop_program_manager_filtered_and_spotlight_layout_modes(tmp_path) -
     assert "..." in trunc
     assert trunc.endswith("37570159/buy")
     assert len(trunc) <= 50
+
+
+def test_daemon_pauses_completely_while_spotlight_ui_active(tmp_path) -> None:
+    import threading
+    from ghosttrace.ui.hotkey_bar import SpotlightPopupApp
+
+    db_path = tmp_path / "ui_pause.sqlite3"
+    cfg = load_config(db_path_override=db_path)
+    cfg.capture.settle_debounce_ms = 1800
+
+    ui_active_event = threading.Event()
+    ui_active_event.set()
+
+    capture_calls = 0
+    created_pipelines: list[IngestionPipeline] = []
+
+    class _CountingFrameProvider:
+        def capture_frame(self, timestamp_ms: int | None = None) -> CapturedFrame:
+            nonlocal capture_calls
+            capture_calls += 1
+            return _make_frame(80, timestamp_ms or int(time.time() * 1000))
+
+    def _factory(conn, config):
+        pipeline = IngestionPipeline(
+            conn,
+            config=config,
+            frame_provider=_CountingFrameProvider(),
+            uia_provider=_UIAStub(
+                UIAContext(
+                    app_name="code.exe",
+                    window_title="daemon.py",
+                    ui_text="class CaptureDaemon: " + ("x" * 100),
+                )
+            ),
+        )
+        # Pre-seed stale pending state to verify debouncer resets on Spotlight close
+        pipeline.debouncer.update("0000000000000000", 1_000)
+        assert pipeline.debouncer._pending_since_ms == 1_000
+        created_pipelines.append(pipeline)
+        return pipeline
+
+    daemon = CaptureDaemon(
+        db_path,
+        config=cfg,
+        poll_interval_s=0.02,
+        pipeline_factory=_factory,
+        ui_active_event=ui_active_event,
+    )
+    daemon.start()
+    try:
+        # While ui_active_event is set, zero mss/frame captures and zero ticks occur
+        time.sleep(0.35)
+        assert daemon.tick_count == 0
+        assert capture_calls == 0
+        assert len(created_pipelines) == 1
+        assert created_pipelines[0].debouncer._pending_since_ms == 1_000
+
+        # Once Spotlight closes, debouncer resets and daemon resumes capturing
+        ui_active_event.clear()
+        deadline = time.time() + 2.0
+        while (daemon.tick_count < 1 or capture_calls < 1) and time.time() < deadline:
+            time.sleep(0.02)
+
+        assert daemon.tick_count >= 1
+        assert capture_calls >= 1
+        # Fresh settle window started after reset (never retained stale t=1000ms)
+        assert created_pipelines[0].debouncer._pending_since_ms != 1_000
+    finally:
+        daemon.stop(timeout=2.0)
+
+    # Verify SpotlightPopupApp show() / hide() / toggle() controls ui_active_event
+    conn = init_db(db_path)
+    try:
+        controller = SpotlightController(HybridSearcher(conn))
+        ui_event = threading.Event()
+        app = SpotlightPopupApp(
+            controller,
+            enable_global_hotkey=False,
+            ui_active_event=ui_event,
+        )
+        try:
+            assert ui_event.is_set() is False
+            app.show()
+            assert ui_event.is_set() is True
+            app.hide()
+            assert ui_event.is_set() is False
+            app.toggle()
+            assert ui_event.is_set() is True
+            app.toggle()
+            assert ui_event.is_set() is False
+        finally:
+            app.shutdown()
+            assert ui_event.is_set() is False
+    finally:
+        conn.close()

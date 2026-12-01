@@ -78,6 +78,12 @@ class SettleDebouncer:
         self._pending_since_ms: int | None = None
         self._emitted_timestamps_ms: deque[int] = deque()
 
+    def reset_timer(self) -> None:
+        """Reset the settle debounce timer so the next frame waits a full settle window."""
+        self._last_seen_phash = None
+        self._pending_phash = None
+        self._pending_since_ms = None
+
     def _prune_rate_window(self, now_ms: int) -> None:
         cutoff = now_ms - 60_000
         while self._emitted_timestamps_ms and self._emitted_timestamps_ms[0] <= cutoff:

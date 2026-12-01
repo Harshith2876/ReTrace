@@ -62,6 +62,7 @@ class CaptureDaemon:
         | None = None,
         on_tick: Callable[[TickResult], None] | None = None,
         on_error: Callable[[Exception], None] | None = None,
+        ui_active_event: threading.Event | None = None,
     ) -> None:
         self.db_path = db_path
         self.config = config if config is not None else load_config()
@@ -69,6 +70,7 @@ class CaptureDaemon:
         self.pipeline_factory = pipeline_factory
         self.on_tick = on_tick
         self.on_error = on_error
+        self.ui_active_event = ui_active_event
 
         self._stop_event = threading.Event()
         self._pause_event = threading.Event()
@@ -124,7 +126,20 @@ class CaptureDaemon:
                     if self.pipeline_factory is not None
                     else IngestionPipeline(conn, config=self.config, async_vlm=True)
                 )
+                was_ui_active = False
                 while not self._stop_event.is_set():
+                    if self.ui_active_event is not None and self.ui_active_event.is_set():
+                        was_ui_active = True
+                        self._stop_event.wait(0.25)
+                        continue
+
+                    if was_ui_active:
+                        was_ui_active = False
+                        if hasattr(pipeline, "debouncer") and hasattr(
+                            pipeline.debouncer, "reset_timer"
+                        ):
+                            pipeline.debouncer.reset_timer()
+
                     if self._pause_event.is_set():
                         self._stop_event.wait(self.poll_interval_s)
                         continue

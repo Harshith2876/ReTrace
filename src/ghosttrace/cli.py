@@ -257,11 +257,13 @@ def cmd_run(
 ) -> int:
     """Start the background capture daemon and Alt+Space Spotlight popup bar."""
     ui_conn = init_db(db_path)
+    ui_active_event = threading.Event()
     daemon = CaptureDaemon(
         db_path,
         config=config,
         poll_interval_s=max(0.05, poll_ms / 1000.0),
         on_tick=_make_live_tick_logger(),
+        ui_active_event=ui_active_event,
     )
     daemon.start()
     try:
@@ -287,6 +289,7 @@ def cmd_run(
             hotkey=config.recall.hotkey,
             enable_global_hotkey=enable_hotkey,
             ui_config=config.ui,
+            ui_active_event=ui_active_event,
         )
         print(
             f"GhostTrace running (hotkey={config.recall.hotkey}, "
