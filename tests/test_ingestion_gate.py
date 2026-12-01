@@ -150,14 +150,20 @@ def test_media_filter_fullscreen_video_idle_and_battery() -> None:
     assert r_idle.allowed is False
     assert r_idle.matched_rule == "idle_or_locked"
 
-    # Normal non-fullscreen coding window passes
-    r_ok = evaluate_media_filter(
-        "Code.exe",
-        "pipeline.py - ghosttrace",
-        window_bounds=(100, 100, 1400, 900),
-        screen_size=(1920, 1080),
-    )
-    assert r_ok.allowed is True
+    # Normal non-fullscreen coding window, Spotify, and windowed browsing pass
+    for app, title, uri in [
+        ("Code.exe", "pipeline.py - ghosttrace", None),
+        ("Spotify.exe", "Barbaad - Spotify", None),
+        ("chrome.exe", "GitHub - python/cpython", "https://github.com/python/cpython"),
+    ]:
+        r_ok = evaluate_media_filter(
+            app,
+            title,
+            uri,
+            window_bounds=(100, 100, 1400, 900),
+            screen_size=(1920, 1080),
+        )
+        assert r_ok.allowed is True, f"Expected media filter allow for {app} / {title}"
 
     # Low battery throttling
     power = get_power_status(

@@ -15,7 +15,11 @@ from ghosttrace.extractors.uia_windows import WindowsUIAProvider
 from ghosttrace.pipeline import TickResult
 from ghosttrace.recall.hybrid_search import HybridSearcher
 from ghosttrace.recall.source_jump import resolve_jump_target
-from ghosttrace.recall.temporal_search import format_short_clock, get_global_timeline_window
+from ghosttrace.recall.temporal_search import (
+    format_short_clock,
+    format_window_label,
+    get_global_timeline_window,
+)
 from ghosttrace.storage.db import init_db
 from ghosttrace.storage.indexer import create_embedder, describe_embedder
 from ghosttrace.ui.hotkey_bar import SpotlightController, SpotlightPopupApp, format_timestamp_ms
@@ -38,6 +42,7 @@ def cmd_search(
     config: GhostTraceConfig,
     expand_neighbors: bool = False,
     limit: int | None = None,
+    window_minutes: int = 30,
 ) -> int:
     """Execute terminal hybrid search and print ranked parent memories + jump targets."""
     conn = init_db(db_path)
@@ -47,23 +52,25 @@ def cmd_search(
             config=config.recall,
             indexing_config=config.indexing,
         )
-        hits = searcher.search(
+        result = searcher.search_with_metadata(
             query,
             limit=limit if limit is not None else config.recall.top_k,
+            window_minutes=window_minutes,
             expand_neighbors=expand_neighbors,
         )
-        if not hits:
+        if result.temporal_reference is not None:
+            print(result.temporal_reference.banner_text())
+
+        if not result.hits:
             print("No matching memories found.")
+            if result.is_targeted_temporal and result.next_window_minutes is not None:
+                wider_label = format_window_label(result.next_window_minutes)
+                print(
+                    f"Try --window-minutes {result.next_window_minutes} to search wider ({wider_label})."
+                )
             return 0
 
-        anchor = hits[0].temporal_anchor
-        if anchor is not None:
-            print(
-                f"Anchor: {anchor.anchor_friendly_app} — {anchor.anchor_title} "
-                f"({anchor.anchor_time_label}) -> {anchor.relation.capitalize()}"
-            )
-
-        for idx, hit in enumerate(hits, start=1):
+        for idx, hit in enumerate(result.hits, start=1):
             cap = hit.capture
             ts_str = format_timestamp_ms(cap.captured_at_ms)
             jump = resolve_jump_target(cap.source_uri, cap.source_locator, app_name=cap.app_name)
@@ -75,7 +82,11 @@ def cmd_search(
             if len(snippet) > 140:
                 snippet = snippet[:137] + "..."
 
-            delta_tag = f" [{hit.temporal_anchor.summary_label()}]" if hit.temporal_anchor else ""
+            delta_tag = (
+                f" [{hit.temporal_reference.offset_pill_label()}]"
+                if hit.temporal_reference is not None
+                else ""
+            )
             print(
                 f"[{idx}] {ts_str}{delta_tag} | {cap.app_name} | {cap.window_title} "
                 f"(score={hit.rrf_score:.4f})"
@@ -246,11 +257,17 @@ def cmd_run(
             if not config.capture.allowed_apps
             else f"Filtering {len(config.capture.allowed_apps)} app(s)"
         )
-        controller = SpotlightController(searcher, config=config.recall, scope_label=scope_label)
+        controller = SpotlightController(
+            searcher,
+            config=config.recall,
+            ui_config=config.ui,
+            scope_label=scope_label,
+        )
         app = SpotlightPopupApp(
             controller,
             hotkey=config.recall.hotkey,
             enable_global_hotkey=enable_hotkey,
+            ui_config=config.ui,
         )
         print(
             f"GhostTrace running (hotkey={config.recall.hotkey}, "
@@ -364,6 +381,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Expand temporal t-1 and t+1 neighbor captures.",
     )
     search_p.add_argument("--limit", type=int, default=None, help="Max results to return.")
+    search_p.add_argument(
+        "--window-minutes",
+        type=int,
+        choices=[30, 120, 1440],
+        default=30,
+        help="Time window in minutes for targeted temporal queries (30, 120, or 1440).",
+    )
 
     sub.add_parser("stats", help="Show DB size, row counts, and zero-disk image verification.")
 
@@ -407,6 +431,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             config=cfg,
             expand_neighbors=args.neighbors,
             limit=args.limit,
+            window_minutes=args.window_minutes,
         )
     if args.command == "stats":
         return cmd_stats(db_path=db_path, config=cfg)

@@ -259,8 +259,10 @@ def test_bypass_flags_allow_media_and_coupons_when_enabled(tmp_path) -> None:
     try:
         cfg = load_config(db_path_override=db_path)
         cfg.capture.settle_debounce_ms = 0
-        assert cfg.capture.bypass_media_filter is True
-        assert cfg.privacy.bypass_privacy_gate is True
+        assert cfg.capture.bypass_media_filter is False
+        assert cfg.privacy.bypass_privacy_gate is False
+        cfg.capture.bypass_media_filter = True
+        cfg.privacy.bypass_privacy_gate = True
 
         class _FrameStub:
             def capture_frame(self, timestamp_ms: int | None = None) -> CapturedFrame:

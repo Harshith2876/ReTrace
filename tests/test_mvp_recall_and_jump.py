@@ -94,10 +94,10 @@ def test_default_vlm_disabled_and_allowed_apps_filtering(tmp_path) -> None:
         assert cfg.recall.hotkey == "alt+space"
         assert cfg.recall.top_k == 5
         assert cfg.recall.expand_neighbors is True
-        # Open-testing defaults capture all apps and bypass media/privacy filters
+        # Default config captures all apps with media and privacy filters enabled
         assert cfg.capture.allowed_apps == []
-        assert cfg.capture.bypass_media_filter is True
-        assert cfg.privacy.bypass_privacy_gate is True
+        assert cfg.capture.bypass_media_filter is False
+        assert cfg.privacy.bypass_privacy_gate is False
 
         # Enable explicit app allowlist to test Stage 0 filtering
         cfg.capture.allowed_apps = ["chrome.exe", "code.exe"]

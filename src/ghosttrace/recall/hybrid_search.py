@@ -13,16 +13,22 @@ from ghosttrace.config import IndexingConfig, RecallConfig, load_config
 from ghosttrace.recall.temporal_search import (
     ParsedTemporalQuery,
     TemporalAnchorInfo,
+    TemporalReferenceInfo,
     TemporalRelation,
     clean_timeline_title,
     compute_app_cue_boost,
+    format_reference_label,
     format_relative_delta,
     format_short_clock,
+    format_short_reference_label,
+    format_unsigned_delta,
     friendly_app_label,
+    list_around_cursor_page,
+    next_temporal_window_minutes,
     parse_temporal_query,
 )
 from ghosttrace.schemas import CaptureRecord, ChunkType
-from ghosttrace.storage.db import search_chunks_fts
+from ghosttrace.storage.db import list_timeline_cursor, search_chunks_fts
 from ghosttrace.storage.indexer import (
     TextEmbedder,
     cosine_similarity,
@@ -88,7 +94,22 @@ class SearchHit(BaseModel):
     matched_chunks: list[MatchedChunk] = Field(default_factory=list)
     prev_capture: CaptureRecord | None = None
     next_capture: CaptureRecord | None = None
-    temporal_anchor: TemporalAnchorInfo | None = None
+    temporal_anchor: TemporalReferenceInfo | None = None
+
+    @property
+    def temporal_reference(self) -> TemporalReferenceInfo | None:
+        return self.temporal_anchor
+
+
+class SearchResult(BaseModel):
+    """Structured search response carrying ranked hits plus temporal window metadata."""
+
+    hits: list[SearchHit] = Field(default_factory=list)
+    temporal_reference: TemporalReferenceInfo | None = None
+    window_minutes: int | None = None
+    next_window_minutes: int | None = None
+    is_temporal: bool = False
+    is_targeted_temporal: bool = False
 
 
 class HybridSearcher:
@@ -109,7 +130,10 @@ class HybridSearcher:
         else:
             idx_cfg = indexing_config if indexing_config is not None else full_cfg.indexing  # type: ignore[union-attr]
             self.embedder = create_embedder(idx_cfg)
-        self.last_temporal_anchor: TemporalAnchorInfo | None = None
+        self.last_temporal_anchor: TemporalReferenceInfo | None = None
+        self.last_temporal_reference: TemporalReferenceInfo | None = None
+        self.last_window_minutes: int | None = None
+        self.last_next_window_minutes: int | None = None
 
     def _vector_search(
         self,
@@ -118,6 +142,10 @@ class HybridSearcher:
         limit: int,
         include_deleted: bool = False,
         capture_ids: set[str] | None = None,
+        min_ts_ms: int | None = None,
+        max_ts_ms: int | None = None,
+        exclude_capture_id: str | None = None,
+        app_name: str | None = None,
     ) -> list[tuple[str, str, ChunkType, str, float]]:
         """Return [(chunk_id, capture_id, chunk_type, content_text, cosine_score)] sorted desc."""
         query_vecs = self.embedder.embed([query])
@@ -127,15 +155,28 @@ class HybridSearcher:
         expected_dim = len(q_vec)
 
         deleted_filter = "" if include_deleted else "AND cap.is_deleted = 0"
-        cid_clause = ""
-        params: list[str] = []
+        extra_clauses: list[str] = []
+        params: list[object] = []
         if capture_ids is not None:
             if not capture_ids:
                 return []
             placeholders = ",".join("?" for _ in capture_ids)
-            cid_clause = f"AND c.capture_id IN ({placeholders})"
+            extra_clauses.append(f"AND c.capture_id IN ({placeholders})")
             params.extend(capture_ids)
+        if min_ts_ms is not None:
+            extra_clauses.append("AND cap.captured_at_ms >= ?")
+            params.append(min_ts_ms)
+        if max_ts_ms is not None:
+            extra_clauses.append("AND cap.captured_at_ms <= ?")
+            params.append(max_ts_ms)
+        if exclude_capture_id is not None:
+            extra_clauses.append("AND cap.capture_id != ?")
+            params.append(exclude_capture_id)
+        if app_name and app_name.strip():
+            extra_clauses.append("AND LOWER(cap.app_name) = ?")
+            params.append(app_name.strip().lower())
 
+        extra_sql = " ".join(extra_clauses)
         rows = self.conn.execute(
             f"""
             SELECT
@@ -150,7 +191,7 @@ class HybridSearcher:
             WHERE c.embedding IS NOT NULL
             {deleted_filter}
             {_LEGACY_NOISE_SQL}
-            {cid_clause}
+            {extra_sql}
             """,
             params,
         ).fetchall()
@@ -185,6 +226,10 @@ class HybridSearcher:
         limit: int,
         include_deleted: bool = False,
         capture_ids: set[str] | None = None,
+        min_ts_ms: int | None = None,
+        max_ts_ms: int | None = None,
+        exclude_capture_id: str | None = None,
+        app_name: str | None = None,
     ) -> list[tuple[str, str, ChunkType, str]]:
         """Substring fallback across app_name, window_title, and chunk content_text."""
         tokens = [tok.lower() for tok in re.findall(r"[A-Za-z0-9_]+", query) if tok]
@@ -201,15 +246,28 @@ class HybridSearcher:
             )
             params.extend([pat, pat, pat])
 
-        cid_clause = ""
+        extra_clauses: list[str] = []
         if capture_ids is not None:
             if not capture_ids:
                 return []
             placeholders = ",".join("?" for _ in capture_ids)
-            cid_clause = f"AND c.capture_id IN ({placeholders})"
+            extra_clauses.append(f"AND c.capture_id IN ({placeholders})")
             params.extend(capture_ids)
+        if min_ts_ms is not None:
+            extra_clauses.append("AND cap.captured_at_ms >= ?")
+            params.append(min_ts_ms)
+        if max_ts_ms is not None:
+            extra_clauses.append("AND cap.captured_at_ms <= ?")
+            params.append(max_ts_ms)
+        if exclude_capture_id is not None:
+            extra_clauses.append("AND cap.capture_id != ?")
+            params.append(exclude_capture_id)
+        if app_name and app_name.strip():
+            extra_clauses.append("AND LOWER(cap.app_name) = ?")
+            params.append(app_name.strip().lower())
 
         where_tokens = " OR ".join(clauses)
+        extra_sql = " ".join(extra_clauses)
         rows = self.conn.execute(
             f"""
             SELECT
@@ -222,7 +280,7 @@ class HybridSearcher:
             WHERE ({where_tokens})
             {deleted_filter}
             {_LEGACY_NOISE_SQL}
-            {cid_clause}
+            {extra_sql}
             ORDER BY cap.captured_at_ms DESC, c.chunk_index ASC
             LIMIT ?
             """,
@@ -257,68 +315,112 @@ class HybridSearcher:
         query: str,
         *,
         limit: int | None = None,
+        max_results: int = 30,
+        window_minutes: int = 30,
+        app_name: str | None = None,
         expand_neighbors: bool = True,
         include_deleted: bool = False,
         enable_temporal: bool = True,
     ) -> list[SearchHit]:
         """Run relational temporal search (when applicable) or hybrid BM25 + vector search."""
+        return self.search_with_metadata(
+            query,
+            limit=limit,
+            max_results=max_results,
+            window_minutes=window_minutes,
+            app_name=app_name,
+            expand_neighbors=expand_neighbors,
+            include_deleted=include_deleted,
+            enable_temporal=enable_temporal,
+        ).hits
+
+    def search_with_metadata(
+        self,
+        query: str,
+        *,
+        limit: int | None = None,
+        max_results: int = 30,
+        window_minutes: int = 30,
+        app_name: str | None = None,
+        expand_neighbors: bool = True,
+        include_deleted: bool = False,
+        enable_temporal: bool = True,
+    ) -> SearchResult:
+        """Run relational temporal or standard hybrid search and return hits plus metadata."""
         cleaned = query.strip()
         self.last_temporal_anchor = None
+        self.last_temporal_reference = None
+        self.last_window_minutes = None
+        self.last_next_window_minutes = None
         if not cleaned:
-            return []
+            return SearchResult()
 
-        top_limit = limit if limit is not None else self.config.default_limit
+        top_limit = limit if limit is not None else max_results
         if enable_temporal:
             parsed = parse_temporal_query(cleaned)
             if parsed is not None:
-                temporal_hits = self._temporal_relational_search(
+                temporal_result = self._temporal_relational_search(
                     parsed,
                     limit=top_limit,
+                    window_minutes=window_minutes,
+                    app_name=app_name,
                     expand_neighbors=expand_neighbors,
                     include_deleted=include_deleted,
                 )
-                if temporal_hits is not None:
-                    return temporal_hits
+                if temporal_result is not None:
+                    self.last_temporal_reference = temporal_result.temporal_reference
+                    self.last_temporal_anchor = temporal_result.temporal_reference
+                    self.last_window_minutes = temporal_result.window_minutes
+                    self.last_next_window_minutes = temporal_result.next_window_minutes
+                    return temporal_result
 
-        return self._standard_search(
+        hits = self._standard_search(
             cleaned,
             limit=top_limit,
+            app_name=app_name,
             expand_neighbors=expand_neighbors,
             include_deleted=include_deleted,
         )
+        return SearchResult(hits=hits)
 
     def _standard_search(
         self,
         cleaned: str,
         *,
         limit: int,
+        app_name: str | None = None,
         expand_neighbors: bool = True,
         include_deleted: bool = False,
         app_cue_query: str | None = None,
     ) -> list[SearchHit]:
         top_limit = limit
         k = self.config.rrf_k
+        bm25_pool = max(self.config.bm25_top_k, top_limit * 3)
+        vector_pool = max(self.config.vector_top_k, top_limit * 3)
 
         fts_query = _sanitize_fts_query(cleaned)
         bm25_rows = (
             search_chunks_fts(
                 self.conn,
                 fts_query,
-                limit=self.config.bm25_top_k,
+                limit=bm25_pool,
                 include_deleted=include_deleted,
+                app_name=app_name,
             )
             if fts_query
             else []
         )
         vec_rows = self._vector_search(
             cleaned,
-            limit=self.config.vector_top_k,
+            limit=vector_pool,
             include_deleted=include_deleted,
+            app_name=app_name,
         )
         like_rows = self._like_search(
             cleaned,
-            limit=self.config.bm25_top_k,
+            limit=bm25_pool,
             include_deleted=include_deleted,
+            app_name=app_name,
         )
 
         chunk_meta: dict[str, dict] = {}
@@ -478,77 +580,72 @@ class HybridSearcher:
 
         return hits
 
-    def _fetch_temporal_window_captures(
+    def _temporal_window_bounds(
         self,
-        anchor_ms: int,
+        ref_ms: int,
         *,
         relation: TemporalRelation,
-        anchor_capture_id: str,
+        window_minutes: int,
+    ) -> tuple[int, int]:
+        window_ms = max(1, int(window_minutes)) * 60_000
+        if relation == "after":
+            return ref_ms + 1, ref_ms + window_ms
+        if relation == "before":
+            return ref_ms - window_ms, ref_ms - 1
+        half_ms = window_ms // 2
+        return ref_ms - half_ms, ref_ms + half_ms
+
+    def _fetch_temporal_window_captures(
+        self,
+        ref_ms: int,
+        *,
+        relation: TemporalRelation,
+        ref_capture_id: str,
+        window_minutes: int = 30,
+        app_name: str | None = None,
         include_deleted: bool = False,
+        limit: int = 300,
     ) -> list[CaptureRecord]:
         deleted_filter = "" if include_deleted else "AND is_deleted = 0"
         non_shell = (
             "AND LOWER(TRIM(window_title)) NOT IN ('program manager', 'task switching') "
             "AND NOT (LOWER(TRIM(app_name)) = 'explorer.exe' AND TRIM(window_title) = '')"
         )
-        window_ms = 1_800_000 if relation in {"after", "before"} else 900_000
+        app_clause = ""
+        params: list[object] = []
+        min_ts_ms, max_ts_ms = self._temporal_window_bounds(
+            ref_ms, relation=relation, window_minutes=window_minutes
+        )
 
         if relation == "after":
-            rows = self.conn.execute(
-                f"""
-                SELECT * FROM captures
-                WHERE captured_at_ms > ? AND captured_at_ms <= ?
-                {deleted_filter} {non_shell}
-                ORDER BY captured_at_ms ASC, rowid ASC
-                LIMIT 100
-                """,
-                (anchor_ms, anchor_ms + window_ms),
-            ).fetchall()
-            if not rows:
-                rows = self.conn.execute(
-                    f"""
-                    SELECT * FROM captures
-                    WHERE captured_at_ms > ?
-                    {deleted_filter} {non_shell}
-                    ORDER BY captured_at_ms ASC, rowid ASC
-                    LIMIT 15
-                    """,
-                    (anchor_ms,),
-                ).fetchall()
+            order_sql = "ORDER BY captured_at_ms ASC, capture_id ASC"
         elif relation == "before":
-            rows = self.conn.execute(
-                f"""
-                SELECT * FROM captures
-                WHERE captured_at_ms < ? AND captured_at_ms >= ?
-                {deleted_filter} {non_shell}
-                ORDER BY captured_at_ms DESC, rowid DESC
-                LIMIT 100
-                """,
-                (anchor_ms, anchor_ms - window_ms),
-            ).fetchall()
-            if not rows:
-                rows = self.conn.execute(
-                    f"""
-                    SELECT * FROM captures
-                    WHERE captured_at_ms < ?
-                    {deleted_filter} {non_shell}
-                    ORDER BY captured_at_ms DESC, rowid DESC
-                    LIMIT 15
-                    """,
-                    (anchor_ms,),
-                ).fetchall()
+            order_sql = "ORDER BY captured_at_ms DESC, capture_id DESC"
         else:
-            rows = self.conn.execute(
-                f"""
-                SELECT * FROM captures
-                WHERE captured_at_ms BETWEEN ? AND ?
-                AND capture_id != ?
-                {deleted_filter} {non_shell}
-                ORDER BY ABS(captured_at_ms - ?) ASC, rowid DESC
-                LIMIT 100
-                """,
-                (anchor_ms - window_ms, anchor_ms + window_ms, anchor_capture_id, anchor_ms),
-            ).fetchall()
+            order_sql = "ORDER BY ABS(captured_at_ms - ?) ASC, capture_id DESC"
+
+        app_params: list[object] = []
+        if app_name and app_name.strip():
+            app_clause = "AND LOWER(app_name) = ?"
+            app_params.append(app_name.strip().lower())
+
+        params.extend([min_ts_ms, max_ts_ms, ref_capture_id])
+        params.extend(app_params)
+        if relation == "around":
+            params.append(ref_ms)
+        params.append(limit)
+
+        rows = self.conn.execute(
+            f"""
+            SELECT * FROM captures
+            WHERE captured_at_ms >= ? AND captured_at_ms <= ?
+            AND capture_id != ?
+            {deleted_filter} {non_shell} {app_clause}
+            {order_sql}
+            LIMIT ?
+            """,
+            params,
+        ).fetchall()
 
         results: list[CaptureRecord] = []
         for row in rows:
@@ -578,136 +675,219 @@ class HybridSearcher:
             for r in rows
         ]
 
+    def _build_temporal_ref_info(
+        self,
+        ref_cap: CaptureRecord,
+        *,
+        parsed: ParsedTemporalQuery,
+        target_ms: int,
+        window_minutes: int | None,
+        is_targeted: bool,
+    ) -> TemporalReferenceInfo:
+        ref_ms = ref_cap.captured_at_ms
+        ref_title = clean_timeline_title(ref_cap.window_title, ref_cap.app_name)
+        ref_friendly = friendly_app_label(ref_cap.app_name)
+        ref_clock = format_short_clock(ref_ms)
+        ref_label = parsed.reference_label or format_reference_label(
+            parsed.reference_query,
+            fallback_title=ref_cap.window_title,
+            fallback_app=ref_cap.app_name,
+        )
+        short_label = format_short_reference_label(ref_label)
+        delta_ms = target_ms - ref_ms
+        return TemporalReferenceInfo(
+            reference_capture_id=ref_cap.capture_id,
+            reference_label=ref_label,
+            short_label=short_label,
+            reference_title=ref_title,
+            reference_app=ref_cap.app_name,
+            reference_friendly_app=ref_friendly,
+            reference_captured_at_ms=ref_ms,
+            reference_time_label=ref_clock,
+            relation=parsed.relation,
+            relative_delta=format_relative_delta(delta_ms),
+            unsigned_delta=format_unsigned_delta(delta_ms),
+            window_minutes=window_minutes,
+            is_targeted=is_targeted,
+        )
+
+    def _hydrate_chronological_hits(
+        self,
+        captures: list[CaptureRecord],
+        *,
+        ref_cap: CaptureRecord,
+        parsed: ParsedTemporalQuery,
+        expand_neighbors: bool,
+        include_deleted: bool,
+    ) -> list[SearchHit]:
+        ref_ms = ref_cap.captured_at_ms
+        hits: list[SearchHit] = []
+        for cap in captures:
+            chunks = self._fetch_primary_chunks_for_capture(cap.capture_id)
+            dist_ms = abs(cap.captured_at_ms - ref_ms)
+            score = 1.0 / (1.0 + dist_ms / 60_000.0)
+            prev_cap = (
+                self._fetch_capture(cap.prev_capture_id, include_deleted=include_deleted)
+                if expand_neighbors
+                else None
+            )
+            next_cap = (
+                self._fetch_capture(cap.next_capture_id, include_deleted=include_deleted)
+                if expand_neighbors
+                else None
+            )
+            snippet_text = (
+                clean_snippet(chunks[0].content_text)
+                if chunks
+                else clean_snippet(cap.window_title)
+            )
+            hits.append(
+                SearchHit(
+                    capture=cap,
+                    rrf_score=score,
+                    match_quality="exact",
+                    snippet=snippet_text,
+                    matched_chunks=chunks,
+                    prev_capture=prev_cap,
+                    next_capture=next_cap,
+                    temporal_anchor=self._build_temporal_ref_info(
+                        ref_cap,
+                        parsed=parsed,
+                        target_ms=cap.captured_at_ms,
+                        window_minutes=None,
+                        is_targeted=False,
+                    ),
+                )
+            )
+        return hits
+
     def _temporal_relational_search(
         self,
         parsed: ParsedTemporalQuery,
         *,
         limit: int,
-        expand_neighbors: bool,
-        include_deleted: bool,
-    ) -> list[SearchHit] | None:
-        anchor_hits = self._standard_search(
-            parsed.anchor_query,
+        window_minutes: int = 30,
+        app_name: str | None = None,
+        expand_neighbors: bool = True,
+        include_deleted: bool = False,
+    ) -> SearchResult | None:
+        ref_hits = self._standard_search(
+            parsed.reference_query,
             limit=3,
             expand_neighbors=False,
             include_deleted=include_deleted,
-            app_cue_query=parsed.anchor_query,
+            app_cue_query=parsed.reference_query,
         )
-        if not anchor_hits:
+        if not ref_hits:
             return None
 
         k = self.config.rrf_k
-        for anchor_hit in anchor_hits:
-            anchor_cap = anchor_hit.capture
-            anchor_ms = anchor_cap.captured_at_ms
-            anchor_title = clean_timeline_title(anchor_cap.window_title, anchor_cap.app_name)
-            anchor_friendly = friendly_app_label(anchor_cap.app_name)
-            anchor_clock = format_short_clock(anchor_ms)
+        is_targeted = bool(parsed.target_query)
+        next_win = next_temporal_window_minutes(window_minutes) if is_targeted else None
+        fallback_ref_info = self._build_temporal_ref_info(
+            ref_hits[0].capture,
+            parsed=parsed,
+            target_ms=ref_hits[0].capture.captured_at_ms,
+            window_minutes=window_minutes if is_targeted else None,
+            is_targeted=is_targeted,
+        )
 
-            window_caps = self._fetch_temporal_window_captures(
-                anchor_ms,
-                relation=parsed.relation,
-                anchor_capture_id=anchor_cap.capture_id,
-                include_deleted=include_deleted,
+        for ref_hit in ref_hits:
+            ref_cap = ref_hit.capture
+            ref_ms = ref_cap.captured_at_ms
+
+            if not is_targeted:
+                if parsed.relation in {"before", "after"}:
+                    page = list_timeline_cursor(
+                        self.conn,
+                        app_name=app_name,
+                        cursor_ms=ref_ms,
+                        cursor_id=ref_cap.capture_id,
+                        direction=parsed.relation,
+                        limit=limit,
+                        collapse_consecutive=True,
+                    )
+                    items = page.items
+                else:
+                    around_page = list_around_cursor_page(
+                        self.conn,
+                        ref_ms=ref_ms,
+                        ref_id=ref_cap.capture_id,
+                        app_name=app_name,
+                        limit=limit,
+                        collapse_consecutive=True,
+                    )
+                    items = around_page.items
+
+                if not items:
+                    continue
+                hits = self._hydrate_chronological_hits(
+                    items,
+                    ref_cap=ref_cap,
+                    parsed=parsed,
+                    expand_neighbors=expand_neighbors,
+                    include_deleted=include_deleted,
+                )
+                return SearchResult(
+                    hits=hits,
+                    temporal_reference=hits[0].temporal_anchor,
+                    window_minutes=None,
+                    next_window_minutes=None,
+                    is_temporal=True,
+                    is_targeted_temporal=False,
+                )
+
+            # Targeted temporal query: strictly bounded by window_minutes (30 -> 120 -> 1440)
+            min_ts_ms, max_ts_ms = self._temporal_window_bounds(
+                ref_ms, relation=parsed.relation, window_minutes=window_minutes
             )
-            if not window_caps:
-                continue
+            bm25_pool = max(self.config.bm25_top_k * 3, limit * 3, 60)
+            vector_pool = max(self.config.vector_top_k, limit * 3, 30)
 
-            window_map = {cap.capture_id: cap for cap in window_caps}
-
-            def _make_anchor_info(target_ms: int) -> TemporalAnchorInfo:
-                return TemporalAnchorInfo(
-                    anchor_capture_id=anchor_cap.capture_id,
-                    anchor_title=anchor_title,
-                    anchor_app=anchor_cap.app_name,
-                    anchor_friendly_app=anchor_friendly,
-                    anchor_captured_at_ms=anchor_ms,
-                    anchor_time_label=anchor_clock,
-                    relation=parsed.relation,
-                    relative_delta=format_relative_delta(target_ms - anchor_ms),
-                )
-
-            if not parsed.target_query:
-                ordered = sorted(
-                    window_caps,
-                    key=lambda c: abs(c.captured_at_ms - anchor_ms),
-                )
-                hits: list[SearchHit] = []
-                seen_pages: set[tuple[str, str]] = set()
-                for cap in ordered:
-                    if len(hits) >= limit:
-                        break
-                    dedup_key = (
-                        (cap.window_title or "").strip().lower(),
-                        (cap.source_uri or "").strip().lower(),
-                    )
-                    if not (dedup_key[0] or dedup_key[1]):
-                        dedup_key = (cap.capture_id, "")
-                    if dedup_key in seen_pages:
-                        continue
-                    seen_pages.add(dedup_key)
-
-                    chunks = self._fetch_primary_chunks_for_capture(cap.capture_id)
-                    dist_ms = abs(cap.captured_at_ms - anchor_ms)
-                    score = 1.0 / (1.0 + dist_ms / 60_000.0)
-                    prev_cap = (
-                        self._fetch_capture(cap.prev_capture_id, include_deleted=include_deleted)
-                        if expand_neighbors
-                        else None
-                    )
-                    next_cap = (
-                        self._fetch_capture(cap.next_capture_id, include_deleted=include_deleted)
-                        if expand_neighbors
-                        else None
-                    )
-                    snippet_text = (
-                        clean_snippet(chunks[0].content_text)
-                        if chunks
-                        else clean_snippet(cap.window_title)
-                    )
-                    hits.append(
-                        SearchHit(
-                            capture=cap,
-                            rrf_score=score,
-                            match_quality="exact",
-                            snippet=snippet_text,
-                            matched_chunks=chunks,
-                            prev_capture=prev_cap,
-                            next_capture=next_cap,
-                            temporal_anchor=_make_anchor_info(cap.captured_at_ms),
-                        )
-                    )
-                if hits:
-                    self.last_temporal_anchor = hits[0].temporal_anchor
-                    return hits
-                continue
-
-            # Stage 2 with target_query: rank windowed candidates via BM25 + vector + LIKE + app/proximity boosts
-            window_ids = set(window_map.keys())
             fts_query = _sanitize_fts_query(parsed.target_query)
-            bm25_raw = (
+            bm25_rows = (
                 search_chunks_fts(
                     self.conn,
                     fts_query,
-                    limit=max(self.config.bm25_top_k * 3, 60),
+                    limit=bm25_pool,
                     include_deleted=include_deleted,
+                    min_ts_ms=min_ts_ms,
+                    max_ts_ms=max_ts_ms,
+                    exclude_capture_id=ref_cap.capture_id,
+                    app_name=app_name,
                 )
                 if fts_query
                 else []
             )
-            bm25_rows = [r for r in bm25_raw if r["capture_id"] in window_ids]
             vec_rows = self._vector_search(
                 parsed.target_query,
-                limit=self.config.vector_top_k,
+                limit=vector_pool,
                 include_deleted=include_deleted,
-                capture_ids=window_ids,
+                min_ts_ms=min_ts_ms,
+                max_ts_ms=max_ts_ms,
+                exclude_capture_id=ref_cap.capture_id,
+                app_name=app_name,
             )
             like_rows = self._like_search(
                 parsed.target_query,
-                limit=self.config.bm25_top_k,
+                limit=bm25_pool,
                 include_deleted=include_deleted,
-                capture_ids=window_ids,
+                min_ts_ms=min_ts_ms,
+                max_ts_ms=max_ts_ms,
+                exclude_capture_id=ref_cap.capture_id,
+                app_name=app_name,
             )
+
+            window_caps = self._fetch_temporal_window_captures(
+                ref_ms,
+                relation=parsed.relation,
+                ref_capture_id=ref_cap.capture_id,
+                window_minutes=window_minutes,
+                app_name=app_name,
+                include_deleted=include_deleted,
+                limit=300,
+            )
+            window_map: dict[str, CaptureRecord] = {cap.capture_id: cap for cap in window_caps}
 
             chunk_meta: dict[str, dict] = {}
             bm25_ranks: dict[str, int] = {}
@@ -781,12 +961,19 @@ class HybridSearcher:
                 if cap_id not in capture_best_score or rrf_score > capture_best_score[cap_id]:
                     capture_best_score[cap_id] = rrf_score
 
-            # Apply app-cue + temporal-proximity boosts (and surface app-cue-matched captures)
+            # Ensure all candidate captures from FTS/vector/LIKE are hydrated
+            for cap_id in list(capture_best_score.keys()):
+                if cap_id not in window_map:
+                    fetched = self._fetch_capture(cap_id, include_deleted=include_deleted)
+                    if fetched is not None and not _is_legacy_shell_capture(fetched):
+                        window_map[cap_id] = fetched
+
+            # Apply app-cue + temporal-proximity boosts
             for cap_id, cap in window_map.items():
                 cue_boost = compute_app_cue_boost(
                     parsed.target_query, cap.app_name, cap.window_title
                 )
-                prox_boost = 0.015 / (1.0 + abs(cap.captured_at_ms - anchor_ms) / 120_000.0)
+                prox_boost = 0.015 / (1.0 + abs(cap.captured_at_ms - ref_ms) / 120_000.0)
                 if cap_id in capture_best_score:
                     capture_best_score[cap_id] += cue_boost + prox_boost
                 elif cue_boost > 0.0:
@@ -800,21 +987,23 @@ class HybridSearcher:
                 reverse=True,
             )
 
-            hits = []
-            seen_pages = set()
+            hits: list[SearchHit] = []
+            seen_pages: set[tuple[str, str]] = set()
             for cap_id in ranked_ids:
                 if len(hits) >= limit:
                     break
                 has_kw = capture_has_keyword[cap_id]
                 max_vec = capture_max_vec[cap_id]
                 if has_kw:
-                    quality = "exact"
+                    quality: Literal["exact", "semantic", "weak"] = "exact"
                 elif max_vec >= self.config.min_semantic_score:
                     quality = "semantic"
                 else:
                     continue
 
-                cap = window_map[cap_id]
+                cap = window_map.get(cap_id)
+                if cap is None:
+                    continue
                 dedup_key = (
                     (cap.window_title or "").strip().lower(),
                     (cap.source_uri or "").strip().lower(),
@@ -854,12 +1043,31 @@ class HybridSearcher:
                         matched_chunks=chunks_sorted,
                         prev_capture=prev_cap,
                         next_capture=next_cap,
-                        temporal_anchor=_make_anchor_info(cap.captured_at_ms),
+                        temporal_anchor=self._build_temporal_ref_info(
+                            ref_cap,
+                            parsed=parsed,
+                            target_ms=cap.captured_at_ms,
+                            window_minutes=window_minutes,
+                            is_targeted=True,
+                        ),
                     )
                 )
 
             if hits:
-                self.last_temporal_anchor = hits[0].temporal_anchor
-                return hits
+                return SearchResult(
+                    hits=hits,
+                    temporal_reference=hits[0].temporal_anchor,
+                    window_minutes=window_minutes,
+                    next_window_minutes=next_win,
+                    is_temporal=True,
+                    is_targeted_temporal=True,
+                )
 
-        return None
+        return SearchResult(
+            hits=[],
+            temporal_reference=fallback_ref_info,
+            window_minutes=window_minutes if is_targeted else None,
+            next_window_minutes=next_win if is_targeted else None,
+            is_temporal=True,
+            is_targeted_temporal=is_targeted,
+        )

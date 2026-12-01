@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Literal, Sequence
+
+from pydantic import BaseModel
 
 from ghosttrace.schemas import CaptureRecord, ChunkRecord, Session
 
@@ -44,6 +46,12 @@ CREATE INDEX IF NOT EXISTS idx_captures_session_time
 
 CREATE INDEX IF NOT EXISTS idx_captures_global_time
     ON captures(is_deleted, captured_at_ms);
+
+CREATE INDEX IF NOT EXISTS idx_captures_time
+    ON captures(is_deleted, captured_at_ms, capture_id);
+
+CREATE INDEX IF NOT EXISTS idx_captures_app_time
+    ON captures(is_deleted, LOWER(app_name), captured_at_ms, capture_id);
 
 CREATE TABLE IF NOT EXISTS chunks (
     chunk_id TEXT PRIMARY KEY,
@@ -374,13 +382,37 @@ def search_chunks_fts(
     *,
     limit: int = 20,
     include_deleted: bool = False,
+    min_ts_ms: int | None = None,
+    max_ts_ms: int | None = None,
+    exclude_capture_id: str | None = None,
+    app_name: str | None = None,
 ) -> list[dict[str, Any]]:
     """Run an FTS5 keyword search over ``chunks_fts`` joined with capture metadata."""
     cleaned_query = query.strip()
     if not cleaned_query:
         return []
 
-    deleted_filter = "" if include_deleted else "AND cap.is_deleted = 0"
+    clauses: list[str] = ["chunks_fts MATCH ?"]
+    params: list[Any] = [cleaned_query]
+
+    if not include_deleted:
+        clauses.append("cap.is_deleted = 0")
+    clauses.append("LOWER(TRIM(cap.window_title)) NOT IN ('program manager', 'task switching')")
+    clauses.append("NOT (LOWER(TRIM(cap.app_name)) = 'explorer.exe' AND TRIM(cap.window_title) = '')")
+    if min_ts_ms is not None:
+        clauses.append("cap.captured_at_ms >= ?")
+        params.append(min_ts_ms)
+    if max_ts_ms is not None:
+        clauses.append("cap.captured_at_ms <= ?")
+        params.append(max_ts_ms)
+    if exclude_capture_id is not None:
+        clauses.append("cap.capture_id != ?")
+        params.append(exclude_capture_id)
+    if app_name and app_name.strip():
+        clauses.append("LOWER(cap.app_name) = ?")
+        params.append(app_name.strip().lower())
+
+    where_sql = " AND ".join(clauses)
     sql = f"""
         SELECT
             f.chunk_id,
@@ -398,10 +430,140 @@ def search_chunks_fts(
         FROM chunks_fts AS f
         JOIN chunks AS c ON c.chunk_id = f.chunk_id
         JOIN captures AS cap ON cap.capture_id = f.capture_id
-        WHERE chunks_fts MATCH ?
-        {deleted_filter}
+        WHERE {where_sql}
         ORDER BY rank ASC
         LIMIT ?
     """
-    rows = conn.execute(sql, (cleaned_query, limit)).fetchall()
+    params.append(limit)
+    rows = conn.execute(sql, params).fetchall()
     return [dict(row) for row in rows]
+
+
+_TRANSIENT_SHELL_SQL = (
+    "AND LOWER(TRIM(window_title)) NOT IN ('program manager', 'task switching') "
+    "AND NOT (LOWER(TRIM(app_name)) = 'explorer.exe' AND TRIM(window_title) = '')"
+)
+
+
+class CursorPage(BaseModel):
+    """Constant-time B-tree keyset page of chronological captures."""
+
+    items: list[CaptureRecord]
+    next_cursor_ms: int | None = None
+    next_cursor_id: str | None = None
+    has_more: bool = False
+
+
+def _capture_dedup_signature(row: sqlite3.Row) -> tuple[str, str, str]:
+    app = str(row["app_name"] or "").strip().lower()
+    title = str(row["window_title"] or "").strip().lower()
+    uri = str(row["source_uri"] or "").strip().lower()
+    return (app, title, uri)
+
+
+def list_timeline_cursor(
+    conn: sqlite3.Connection,
+    *,
+    app_name: str | None = None,
+    cursor_ms: int | None = None,
+    cursor_id: str | None = None,
+    direction: Literal["before", "after"] | str = "before",
+    limit: int = 10,
+    collapse_consecutive: bool = True,
+) -> CursorPage:
+    """Paginate chronological captures in O(log N) via keyset cursors on ``idx_captures_time``."""
+    if direction not in {"before", "after"}:
+        raise ValueError(f"Invalid cursor direction: {direction!r}")
+    if limit <= 0:
+        return CursorPage(items=[], next_cursor_ms=None, next_cursor_id=None, has_more=False)
+
+    is_before = direction == "before"
+    cmp_op = "<" if is_before else ">"
+    order_dir = "DESC" if is_before else "ASC"
+
+    app_clause = ""
+    base_params: list[Any] = []
+    if app_name and app_name.strip():
+        app_clause = "AND LOWER(app_name) = ?"
+        base_params.append(app_name.strip().lower())
+
+    chunk_size = max(limit * 3, 20)
+    scan_ms = cursor_ms
+    scan_id = cursor_id
+
+    items: list[CaptureRecord] = []
+    last_sig: tuple[str, str, str] | None = None
+    next_cursor_ms: int | None = None
+    next_cursor_id: str | None = None
+    has_more = False
+
+    while True:
+        cursor_clause = ""
+        params = list(base_params)
+        if scan_ms is not None and scan_id is not None:
+            cursor_clause = f"AND (captured_at_ms, capture_id) {cmp_op} (?, ?)"
+            params.extend([scan_ms, scan_id])
+        elif scan_ms is not None:
+            cursor_clause = f"AND captured_at_ms {cmp_op} ?"
+            params.append(scan_ms)
+
+        params.append(chunk_size)
+        rows = conn.execute(
+            f"""
+            SELECT *
+            FROM captures
+            WHERE is_deleted = 0
+            {_TRANSIENT_SHELL_SQL}
+            {app_clause}
+            {cursor_clause}
+            ORDER BY captured_at_ms {order_dir}, capture_id {order_dir}
+            LIMIT ?
+            """,
+            params,
+        ).fetchall()
+
+        if not rows:
+            has_more = False
+            break
+
+        for row in rows:
+            row_ms = int(row["captured_at_ms"])
+            row_id = str(row["capture_id"])
+            sig = _capture_dedup_signature(row)
+
+            if len(items) < limit:
+                if collapse_consecutive and last_sig is not None and sig == last_sig:
+                    # Advance cursor past collapsed consecutive duplicates so the next page starts cleanly.
+                    next_cursor_ms = row_ms
+                    next_cursor_id = row_id
+                    continue
+
+                data = dict(row)
+                data["is_deleted"] = bool(data["is_deleted"])
+                items.append(CaptureRecord(**data))
+                last_sig = sig
+                next_cursor_ms = row_ms
+                next_cursor_id = row_id
+            else:
+                if collapse_consecutive and last_sig is not None and sig == last_sig:
+                    next_cursor_ms = row_ms
+                    next_cursor_id = row_id
+                    continue
+                has_more = True
+                break
+
+        if has_more or len(rows) < chunk_size:
+            break
+
+        scan_ms = int(rows[-1]["captured_at_ms"])
+        scan_id = str(rows[-1]["capture_id"])
+
+    if not items:
+        return CursorPage(items=[], next_cursor_ms=None, next_cursor_id=None, has_more=False)
+
+    return CursorPage(
+        items=items,
+        next_cursor_ms=next_cursor_ms,
+        next_cursor_id=next_cursor_id,
+        has_more=has_more,
+    )

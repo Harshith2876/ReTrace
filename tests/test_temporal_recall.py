@@ -5,18 +5,22 @@ from __future__ import annotations
 from pathlib import Path
 
 from ghosttrace import cli
-from ghosttrace.config import IndexingConfig
+from ghosttrace.config import IndexingConfig, load_config
 from ghosttrace.recall.hybrid_search import HybridSearcher
 from ghosttrace.recall.temporal_search import (
     TimelineItem,
+    format_reference_label,
     format_relative_delta,
+    format_unsigned_delta,
     get_global_timeline_window,
+    list_timeline_cursor,
     parse_temporal_query,
 )
 from ghosttrace.schemas import CaptureRecord
 from ghosttrace.storage.db import init_db
 from ghosttrace.storage.indexer import CaptureIndexer
 from ghosttrace.storage.session_tracker import SessionTracker
+from ghosttrace.ui.hotkey_bar import CardPaginationState, SpotlightController
 
 
 def _add_capture(
@@ -301,9 +305,18 @@ def test_cli_search_temporal_and_timeline_commands(tmp_path: Path, capsys) -> No
     rc_search = cli.main(["--db", str(db_path), "search", "terminal after barbaad"])
     assert rc_search == 0
     out_search = capsys.readouterr().out
-    assert "Anchor:" in out_search
-    assert "Barbaad" in out_search
-    assert "+1m after Spotify" in out_search
+    assert "anchor" not in out_search.lower()
+    assert 'Showing results after "Barbaad"' in out_search
+    assert "within 30m" in out_search
+    assert "1m after Barbaad" in out_search
+
+    rc_search_2h = cli.main(
+        ["--db", str(db_path), "search", "terminal after barbaad", "--window-minutes", "120"]
+    )
+    assert rc_search_2h == 0
+    out_search_2h = capsys.readouterr().out
+    assert "anchor" not in out_search_2h.lower()
+    assert "within 2h" in out_search_2h
 
     rc_tl = cli.main(["--db", str(db_path), "timeline", "--id", "cli_spotify"])
     assert rc_tl == 0
@@ -317,3 +330,415 @@ def test_cli_search_temporal_and_timeline_commands(tmp_path: Path, capsys) -> No
     out_latest = capsys.readouterr().out
     assert "BEFORE:" in out_latest
     assert "cli_spotify" in out_latest
+
+
+def test_list_timeline_cursor_keyset_consecutive_dedup_and_long_walk(tmp_path: Path) -> None:
+    conn = init_db(tmp_path / "cursor_timeline.sqlite3")
+    try:
+        tracker = SessionTracker(conn)
+        indexer = CaptureIndexer(conn, config=IndexingConfig(embedding_dim=64))
+        t0 = 1_700_000_000_000
+
+        # Insert 36 distinct captures spaced 5 minutes apart (spanning ~3 hours),
+        # plus consecutive duplicates and an earlier revisit, plus transient shell windows.
+        for i in range(36):
+            app = "chrome.exe" if i % 2 == 0 else "Code.exe"
+            title = f"Task {i:02d}"
+            uri = f"https://example.com/task/{i}" if app == "chrome.exe" else f"file:///d:/proj/{i}.py"
+            _add_capture(
+                conn,
+                tracker,
+                indexer,
+                capture_id=f"c_{i:02d}",
+                app_name=app,
+                window_title=title,
+                ts_ms=t0 + i * 300_000,  # +5m each
+                text=f"Capture body for task {i:02d}",
+                source_uri=uri,
+            )
+
+        # Consecutive duplicate of c_35 (newest) and a transient Program Manager noise row
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="c_35_dup",
+            app_name="Code.exe",
+            window_title="Task 35",
+            ts_ms=t0 + 35 * 300_000 + 5_000,
+            text="Duplicate frame of task 35",
+            source_uri="file:///d:/proj/35.py",
+        )
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="c_noise_pm",
+            app_name="explorer.exe",
+            window_title="Program Manager",
+            ts_ms=t0 + 35 * 300_000 + 10_000,
+            text="Desktop",
+        )
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="c_noise_ts",
+            app_name="explorer.exe",
+            window_title="Task Switching",
+            ts_ms=t0 + 35 * 300_000 + 12_000,
+            text="Switcher",
+        )
+        # Revisit of Task 00 AFTER Task 35 (non-consecutive revisit MUST remain visible!)
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="c_revisit_00",
+            app_name="chrome.exe",
+            window_title="Task 00",
+            ts_ms=t0 + 36 * 300_000,
+            text="Revisited Task 00 later",
+            source_uri="https://example.com/task/0",
+        )
+
+        # Walk all pages with limit=10 via list_timeline_cursor
+        collected_ids: list[str] = []
+        cursor_ms = None
+        cursor_id = None
+        page_sizes: list[int] = []
+        while True:
+            page = list_timeline_cursor(
+                conn,
+                cursor_ms=cursor_ms,
+                cursor_id=cursor_id,
+                direction="before",
+                limit=10,
+                collapse_consecutive=True,
+            )
+            page_sizes.append(len(page.items))
+            collected_ids.extend(item.capture_id for item in page.items)
+            if not page.has_more:
+                break
+            cursor_ms = page.next_cursor_ms
+            cursor_id = page.next_cursor_id
+
+        assert page_sizes == [10, 10, 10, 7]
+        assert len(collected_ids) == len(set(collected_ids)) == 37
+        assert "c_noise_pm" not in collected_ids
+        assert "c_noise_ts" not in collected_ids
+        # Consecutive duplicate collapsed (newest c_35_dup kept, adjacent c_35 collapsed),
+        # while earlier revisit c_00 is preserved alongside c_revisit_00!
+        assert "c_35_dup" in collected_ids
+        assert "c_35" not in collected_ids
+        assert "c_revisit_00" in collected_ids
+        assert "c_00" in collected_ids
+
+        # Pure chronological `before spotify` walks well past 30m / 1h+ with NO 30m cutoff
+        spotify_ts = t0 + 37 * 300_000
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="c_spotify_ref",
+            app_name="Spotify.exe",
+            window_title="Spotify",
+            ts_ms=spotify_ts,
+            text="Listening on Spotify",
+        )
+        controller = SpotlightController(HybridSearcher(conn, embedder=indexer.embedder))
+        state = controller.start_paginated_query("before spotify", page_size=10)
+        assert state.mode == "temporal_chronological"
+        assert state.temporal_reference is not None
+        assert state.temporal_reference.reference_label == "Spotify"
+        assert len(state.entries) == 10
+        assert state.has_more is True
+
+        while state.has_more:
+            controller.load_next_page(state)
+
+        # Should have walked back across all 37 earlier distinct captures (~3 hours before Spotify)
+        assert len(state.entries) == 37
+        assert state.entries[-1].capture_id == "c_00"
+        assert "before Spotify" in state.entries[-1].temporal_anchor.offset_pill_label()  # type: ignore[union-attr]
+        assert "h" in state.entries[-1].temporal_anchor.offset_pill_label()  # type: ignore[union-attr]
+    finally:
+        conn.close()
+
+
+def test_targeted_temporal_window_step_up_and_around(tmp_path: Path) -> None:
+    conn = init_db(tmp_path / "window_stepup.sqlite3")
+    try:
+        tracker = SessionTracker(conn)
+        indexer = CaptureIndexer(conn, config=IndexingConfig(embedding_dim=64))
+        t0 = 1_700_000_000_000
+
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="spotify_ref",
+            app_name="Spotify.exe",
+            window_title="Barbaad - Spotify",
+            ts_ms=t0,
+            text="Playing Barbaad song on Spotify",
+        )
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="term_10m",
+            app_name="WindowsTerminal.exe",
+            window_title="PowerShell",
+            ts_ms=t0 + 10 * 60_000,  # +10m
+            text="terminal output pytest unit tests passed",
+        )
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="term_90m",
+            app_name="WindowsTerminal.exe",
+            window_title="PowerShell - Build",
+            ts_ms=t0 + 90 * 60_000,  # +90m
+            text="terminal output webpack bundle compiled cleanly",
+        )
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="term_6h",
+            app_name="WindowsTerminal.exe",
+            window_title="PowerShell - Deploy",
+            ts_ms=t0 + 6 * 3_600_000,  # +6h
+            text="terminal output release deployed",
+        )
+
+        searcher = HybridSearcher(conn, embedder=indexer.embedder)
+
+        res_30 = searcher.search_with_metadata("terminal output after barbaad")
+        assert res_30.window_minutes == 30
+        assert res_30.next_window_minutes == 120
+        ids_30 = [h.capture.capture_id for h in res_30.hits]
+        assert "term_10m" in ids_30
+        assert "term_90m" not in ids_30
+        assert "term_6h" not in ids_30
+
+        res_120 = searcher.search_with_metadata("terminal output after barbaad", window_minutes=120)
+        assert res_120.window_minutes == 120
+        assert res_120.next_window_minutes == 1440
+        ids_120 = [h.capture.capture_id for h in res_120.hits]
+        assert "term_10m" in ids_120
+        assert "term_90m" in ids_120
+        assert "term_6h" not in ids_120
+
+        res_1440 = searcher.search_with_metadata("terminal output after barbaad", window_minutes=1440)
+        assert res_1440.window_minutes == 1440
+        assert res_1440.next_window_minutes is None
+        ids_1440 = [h.capture.capture_id for h in res_1440.hits]
+        assert {"term_10m", "term_90m", "term_6h"}.issubset(set(ids_1440))
+
+        # Targeted `around` uses +/- 15m at 30m and +/- 1h at 120m
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="term_before_45m",
+            app_name="WindowsTerminal.exe",
+            window_title="PowerShell - Earlier",
+            ts_ms=t0 - 45 * 60_000,  # -45m (outside +/-15m, inside +/-1h)
+            text="terminal output lint check",
+        )
+        around_30 = searcher.search_with_metadata("terminal output around barbaad", window_minutes=30)
+        assert around_30.next_window_minutes == 120
+        around_ids_30 = [h.capture.capture_id for h in around_30.hits]
+        assert "term_10m" in around_ids_30
+        assert "term_before_45m" not in around_ids_30
+
+        around_120 = searcher.search_with_metadata("terminal output around barbaad", window_minutes=120)
+        assert around_120.next_window_minutes == 1440
+        around_ids_120 = [h.capture.capture_id for h in around_120.hits]
+        assert "term_before_45m" in around_ids_120
+    finally:
+        conn.close()
+
+
+def test_standard_search_caps_at_30_and_slices_by_10_in_memory(tmp_path: Path) -> None:
+    conn = init_db(tmp_path / "std_top30.sqlite3")
+    try:
+        tracker = SessionTracker(conn)
+        indexer = CaptureIndexer(conn, config=IndexingConfig(embedding_dim=64))
+        t0 = 1_700_000_000_000
+
+        for i in range(40):
+            _add_capture(
+                conn,
+                tracker,
+                indexer,
+                capture_id=f"disc_{i:02d}",
+                app_name="chrome.exe",
+                window_title=f"Myntra Discount Offer {i:02d}",
+                ts_ms=t0 + i * 10_000,
+                text=f"Special discount sale item {i:02d} on Myntra",
+                source_uri=f"https://www.myntra.com/sale/{i}",
+            )
+
+        controller = SpotlightController(HybridSearcher(conn, embedder=indexer.embedder))
+        state = controller.start_paginated_query("discount", page_size=10)
+        assert state.mode == "standard"
+        assert len(state.ranked_cache) == 30
+        assert len(state.entries) == 10
+        assert state.has_more is True
+
+        # Subsequent pages slice from memory (zero extra SQLite queries)
+        conn.close()  # proves load_next_page does not touch SQLite in standard mode
+        batch2 = controller.load_next_page(state)
+        assert len(batch2) == 10
+        assert len(state.entries) == 20
+        assert state.has_more is True
+
+        batch3 = controller.load_next_page(state)
+        assert len(batch3) == 10
+        assert len(state.entries) == 30
+        assert state.has_more is False
+        assert controller.load_next_page(state) == []
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def test_ui_and_cli_reference_labels_never_contain_anchor(tmp_path: Path) -> None:
+    assert format_reference_label("spotify") == "Spotify"
+    assert format_reference_label("playing barbaad") == "Barbaad"
+    assert format_reference_label("system design problems") == "System Design Problems"
+    assert format_unsigned_delta(-30_000) == "30s"
+    assert format_unsigned_delta(-45 * 60_000) == "45m"
+    assert format_unsigned_delta(72 * 60_000) == "1h 12m"
+
+    q_spotify = parse_temporal_query("before spotify")
+    assert q_spotify is not None
+    assert q_spotify.reference_label == "Spotify"
+
+    q_sys = parse_temporal_query("before system design problems")
+    assert q_sys is not None
+    assert q_sys.reference_label == "System Design Problems"
+
+    conn = init_db(tmp_path / "labels.sqlite3")
+    try:
+        tracker = SessionTracker(conn)
+        indexer = CaptureIndexer(conn, config=IndexingConfig(embedding_dim=64))
+        t0 = 1_700_000_000_000
+
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="ref_1",
+            app_name="chrome.exe",
+            window_title="System Design Problems - Notion",
+            ts_ms=t0,
+            text="System Design Problems notes",
+        )
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="before_1",
+            app_name="Code.exe",
+            window_title="notes.py",
+            ts_ms=t0 - 45 * 60_000,
+            text="Preparing architecture notes",
+        )
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="ref_spot",
+            app_name="Spotify.exe",
+            window_title="Spotify",
+            ts_ms=t0 + 100_000,
+            text="Spotify player",
+        )
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="before_spot",
+            app_name="Code.exe",
+            window_title="main.py",
+            ts_ms=t0 + 70_000,  # 30s before Spotify
+            text="Editing main.py",
+        )
+
+        controller = SpotlightController(HybridSearcher(conn, embedder=indexer.embedder))
+
+        state_sys = controller.start_paginated_query("before system design problems")
+        assert state_sys.temporal_reference is not None
+        banner_sys = state_sys.temporal_reference.banner_text()
+        jump_sys = state_sys.temporal_reference.jump_button_text()
+        pill_sys = state_sys.entries[0].temporal_anchor.offset_pill_label()  # type: ignore[union-attr]
+        assert banner_sys.startswith('Showing results before "System Design Problems" • ')
+        assert jump_sys == "Jump to System Design Problems"
+        assert pill_sys == "45m before System Design Problems"
+        for text in (banner_sys, jump_sys, pill_sys, state_sys.footer_summary_text()):
+            assert "anchor" not in text.lower()
+
+        state_spot = controller.start_paginated_query("before spotify")
+        assert state_spot.temporal_reference is not None
+        banner_spot = state_spot.temporal_reference.banner_text()
+        jump_spot = state_spot.temporal_reference.jump_button_text()
+        pill_spot = state_spot.entries[0].temporal_anchor.offset_pill_label()  # type: ignore[union-attr]
+        assert banner_spot.startswith('Showing results before "Spotify" • ')
+        assert jump_spot == "Jump to Spotify"
+        assert pill_spot == "30s before Spotify"
+        for text in (banner_spot, jump_spot, pill_spot, state_spot.footer_summary_text()):
+            assert "anchor" not in text.lower()
+    finally:
+        conn.close()
+
+
+def test_100_card_tkinter_cap_stops_appending(tmp_path: Path) -> None:
+    cfg = load_config()
+    assert cfg.ui.timeline_page_size == 10
+    assert cfg.ui.max_rendered_cards == 100
+
+    conn = init_db(tmp_path / "cap100.sqlite3")
+    try:
+        tracker = SessionTracker(conn)
+        indexer = CaptureIndexer(conn, config=IndexingConfig(embedding_dim=64))
+        t0 = 1_700_000_000_000
+
+        for i in range(115):
+            _add_capture(
+                conn,
+                tracker,
+                indexer,
+                capture_id=f"cap_{i:03d}",
+                app_name="Code.exe",
+                window_title=f"file_{i:03d}.py",
+                ts_ms=t0 + i * 5_000,
+                text=f"Code line {i:03d}",
+                source_uri=f"file:///d:/repo/file_{i:03d}.py",
+            )
+
+        controller = SpotlightController(
+            HybridSearcher(conn, embedder=indexer.embedder),
+            ui_config=cfg.ui,
+        )
+        state: CardPaginationState = controller.start_paginated_query("")
+        assert len(state.entries) == 10
+        assert state.max_rendered_cards == 100
+
+        for _ in range(12):
+            controller.load_next_page(state)
+
+        assert len(state.entries) == 100
+        assert state.can_load_more() is False
+        assert state.hit_widget_cap() is True
+        assert state.cap_hint_text() == "100-card view limit reached • Narrow with search or app filters"
+        assert state.footer_summary_text() == "Showing 100 memories"
+        assert controller.load_next_page(state) == []
+    finally:
+        conn.close()

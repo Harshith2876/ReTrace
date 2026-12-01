@@ -176,3 +176,117 @@ def test_allows_long_ecommerce_urls_with_analytics_and_slugs() -> None:
             extracted_text=f"Viewing product page {url}",
         )
         assert decision.allowed is True, f"Unexpectedly blocked e-commerce URL: {decision.reason}"
+
+
+def test_allows_urls_promos_tracebacks_and_placeholders() -> None:
+    allowed_cases = [
+        (
+            "chrome.exe",
+            "Gemini - Google Chrome",
+            "https://gemini.google.com/app/40b236e54c756543",
+            "Chatting at https://gemini.google.com/app/40b236e54c756543",
+        ),
+        (
+            "chrome.exe",
+            "Commit a1b2c3d - GitHub",
+            "https://github.com/org/repo/commit/9f8e7d6c5b4a32109876543210fedcba98765432",
+            "Diff for https://github.com/org/repo/commit/9f8e7d6c5b4a32109876543210fedcba98765432?utm_source=digest&ref=main",
+        ),
+        (
+            "chrome.exe",
+            "Myntra Sale - Google Chrome",
+            "https://www.myntra.com/jackets/hrx/hrx-men-olive-green-solid-bomber-jacket/28475910/buy?utm_source=ad&ref=home",
+            "Apply coupon MYNTRASAVE or SAVE40 at checkout. Product ID 1234567890123450",
+        ),
+        (
+            "WindowsTerminal.exe",
+            "PowerShell",
+            None,
+            (
+                "Traceback (most recent call last):\n"
+                '  File "D:\\traceback\\src\\ghosttrace\\pipeline.py", line 42, in tick\n'
+                '    raise ValueError("unexpected frame hash 9f8e7d6c5b4a321098765432")\n'
+                'api_key=""\n'
+                "access_token=None\n"
+                "secret_key=your_api_key\n"
+                "auth_token=<token>\n"
+                "password=***\n"
+            ),
+        ),
+    ]
+    for app, title, uri, text in allowed_cases:
+        decision = evaluate_privacy(
+            app_name=app,
+            window_title=title,
+            source_uri=uri,
+            extracted_text=text,
+        )
+        assert decision.allowed is True, f"False positive on {title}: {decision.reason}"
+
+
+def test_drops_sensitive_query_params_and_private_contexts() -> None:
+    blocked_cases = [
+        (
+            "chrome.exe",
+            "OAuth Callback",
+            "https://example.com/callback?api_key=sk-1234567890abcdef1234567890",
+            "Redirecting...",
+        ),
+        (
+            "chrome.exe",
+            "Auth Redirect",
+            "https://example.com/auth?utm_source=app&access_token=ghp_1234567890abcdef1234567890",
+            "Signed in at https://example.com/auth?access_token=ghp_1234567890abcdef1234567890",
+        ),
+        (
+            "chrome.exe",
+            "New Tab - Google Chrome (Incognito)",
+            "https://example.com",
+            "Browsing privately",
+        ),
+        (
+            "1Password.exe",
+            "1Password",
+            None,
+            "Vault items",
+        ),
+        (
+            "CredentialUIBroker.exe",
+            "Windows Security",
+            None,
+            "Enter your PIN",
+        ),
+        (
+            "chrome.exe",
+            "Checkout",
+            "https://shop.example.com/pay",
+            "Please enter OTP and CVV to complete NetBanking payment",
+        ),
+        (
+            "Code.exe",
+            ".env",
+            None,
+            'OPENAI_API_KEY="sk-proj-abcdefghijklmnopqrstuvwxyz123456"',
+        ),
+        (
+            "notepad.exe",
+            "key.pem",
+            None,
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAA...",
+        ),
+        (
+            "chrome.exe",
+            "Card Entry",
+            "https://shop.example.com/checkout",
+            "Card: 4532-0151-1283-0366",
+        ),
+    ]
+    for app, title, uri, text in blocked_cases:
+        decision = evaluate_privacy(
+            app_name=app,
+            window_title=title,
+            source_uri=uri,
+            extracted_text=text,
+        )
+        assert decision.allowed is False, f"Expected block for {title} / {uri}"
+        assert decision.matched_rule is not None

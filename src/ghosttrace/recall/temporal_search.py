@@ -9,7 +9,11 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from ghosttrace.schemas import CaptureRecord
+from ghosttrace.storage.db import CursorPage, list_timeline_cursor
+
 TemporalRelation = Literal["after", "before", "around"]
+TEMPORAL_WINDOW_TIERS: tuple[int, ...] = (30, 120, 1440)
 
 _FRIENDLY_APP_NAMES: dict[str, str] = {
     "chrome.exe": "Chrome",
@@ -54,11 +58,11 @@ _NON_SHELL_SQL = (
 )
 
 _TEMPORAL_SPLIT_RE = re.compile(
-    r"^(?P<target>.+?)\s+(?P<kw>right\s+after|just\s+after|after|following|right\s+before|just\s+before|before|prior\s+to|around|near|during|while)\s+(?P<anchor>.+?)$",
+    r"^(?P<target>.+?)\s+(?P<kw>right\s+after|just\s+after|after|following|right\s+before|just\s+before|before|prior\s+to|around|near|during|while)\s+(?P<reference>.+?)$",
     re.IGNORECASE,
 )
-_TEMPORAL_ANCHOR_ONLY_RE = re.compile(
-    r"^(?P<kw>right\s+after|just\s+after|after|following|right\s+before|just\s+before|before|prior\s+to|around|near|during|while)\s+(?P<anchor>.+?)$",
+_TEMPORAL_REFERENCE_ONLY_RE = re.compile(
+    r"^(?P<kw>right\s+after|just\s+after|after|following|right\s+before|just\s+before|before|prior\s+to|around|near|during|while)\s+(?P<reference>.+?)$",
     re.IGNORECASE,
 )
 
@@ -100,20 +104,75 @@ class TimelineWindow(BaseModel):
     after: list[TimelineItem]
 
 
-class TemporalAnchorInfo(BaseModel):
-    """Anchor metadata attached to relational temporal search hits."""
+class TemporalReferenceInfo(BaseModel):
+    """Reference capture metadata attached to relational temporal search hits."""
 
-    anchor_capture_id: str
-    anchor_title: str
-    anchor_app: str
-    anchor_friendly_app: str
-    anchor_captured_at_ms: int
-    anchor_time_label: str
+    reference_capture_id: str
+    reference_label: str
+    short_label: str = ""
+    reference_title: str
+    reference_app: str
+    reference_friendly_app: str
+    reference_captured_at_ms: int
+    reference_time_label: str
     relation: TemporalRelation
     relative_delta: str
+    unsigned_delta: str = ""
+    window_minutes: int | None = None
+    is_targeted: bool = False
+
+    @property
+    def anchor_capture_id(self) -> str:
+        return self.reference_capture_id
+
+    @property
+    def anchor_title(self) -> str:
+        return self.reference_title
+
+    @property
+    def anchor_app(self) -> str:
+        return self.reference_app
+
+    @property
+    def anchor_friendly_app(self) -> str:
+        return self.reference_friendly_app
+
+    @property
+    def anchor_captured_at_ms(self) -> int:
+        return self.reference_captured_at_ms
+
+    @property
+    def anchor_time_label(self) -> str:
+        return self.reference_time_label
+
+    def offset_pill_label(self) -> str:
+        delta_val = self.unsigned_delta or self.relative_delta.lstrip("+-") or "0s"
+        if self.relation == "around":
+            if self.relative_delta.startswith("-"):
+                dir_word = "before"
+            elif self.relative_delta.startswith("+"):
+                dir_word = "after"
+            else:
+                dir_word = "around"
+        else:
+            dir_word = self.relation
+        return f"{delta_val} {dir_word} {self.reference_label}"
 
     def summary_label(self) -> str:
-        return f"{self.relative_delta} {self.relation} {self.anchor_friendly_app}"
+        return self.offset_pill_label()
+
+    def banner_text(self) -> str:
+        base = f'Showing results {self.relation} "{self.reference_label}" • {self.reference_time_label}'
+        if self.is_targeted and self.window_minutes is not None:
+            base += f" • within {format_window_label(self.window_minutes)}"
+        return base
+
+    def jump_button_text(self) -> str:
+        target = self.short_label or self.reference_label
+        return f"Jump to {target}"
+
+
+TemporalAnchorInfo = TemporalReferenceInfo
 
 
 class ParsedTemporalQuery(BaseModel):
@@ -121,8 +180,26 @@ class ParsedTemporalQuery(BaseModel):
 
     relation: TemporalRelation
     target_query: str
-    anchor_query: str
+    reference_query: str
+    reference_label: str = ""
     raw_query: str
+
+    @property
+    def anchor_query(self) -> str:
+        return self.reference_query
+
+
+class AroundCursorPage(BaseModel):
+    """Bidirectional outward cursor page for pure ``around <event>`` queries."""
+
+    items: list[CaptureRecord]
+    next_before_ms: int | None = None
+    next_before_id: str | None = None
+    next_after_ms: int | None = None
+    next_after_id: str | None = None
+    before_exhausted: bool = False
+    after_exhausted: bool = False
+    has_more: bool = False
 
 
 def friendly_app_label(app_name: str) -> str:
@@ -148,17 +225,82 @@ def format_relative_delta(delta_ms: int) -> str:
     if delta_ms == 0:
         return "0s"
     sign = "+" if delta_ms > 0 else "-"
+    return f"{sign}{format_unsigned_delta(delta_ms)}"
+
+
+def format_unsigned_delta(delta_ms: int) -> str:
+    """Format unsigned millisecond delta into human labels (``30s``, ``45m``, ``1h 12m``)."""
     total_seconds = abs(delta_ms) // 1000
+    if total_seconds == 0:
+        return "0s"
     if total_seconds < 60:
-        return f"{sign}{total_seconds}s"
+        return f"{total_seconds}s"
     total_minutes = total_seconds // 60
     if total_minutes < 60:
-        return f"{sign}{total_minutes}m"
+        return f"{total_minutes}m"
     hours = total_minutes // 60
     rem_minutes = total_minutes % 60
     if rem_minutes == 0:
-        return f"{sign}{hours}h"
-    return f"{sign}{hours}h {rem_minutes}m"
+        return f"{hours}h"
+    return f"{hours}h {rem_minutes}m"
+
+
+def next_temporal_window_minutes(window_minutes: int) -> int | None:
+    """Return the next explicit window tier (30 -> 120 -> 1440 -> None)."""
+    if window_minutes < 120:
+        return 120
+    if window_minutes < 1440:
+        return 1440
+    return None
+
+
+def format_window_label(window_minutes: int) -> str:
+    """Format temporal window minutes cleanly (``30m``, ``2h``, ``24h``)."""
+    if window_minutes >= 60 and window_minutes % 60 == 0:
+        return f"{window_minutes // 60}h"
+    return f"{window_minutes}m"
+
+
+def truncate_label(text: str, max_chars: int = 30) -> str:
+    """Collapse whitespace and truncate cleanly at word boundaries."""
+    collapsed = " ".join((text or "").split()).strip()
+    if len(collapsed) <= max_chars:
+        return collapsed
+    cutoff = collapsed.rfind(" ", 0, max_chars - 3)
+    if cutoff <= 0:
+        cutoff = max_chars - 3
+    return collapsed[:cutoff].rstrip(" ,;:-|") + "..."
+
+
+def _smart_title_case(text: str) -> str:
+    words = [w for w in text.split() if w]
+    formatted: list[str] = []
+    for word in words:
+        if any(ch.isupper() for ch in word):
+            formatted.append(word)
+        else:
+            formatted.append(word.capitalize())
+    return " ".join(formatted)
+
+
+def format_reference_label(
+    phrase: str,
+    fallback_title: str = "",
+    fallback_app: str = "",
+    *,
+    max_chars: int = 30,
+) -> str:
+    """Build a clean, title-cased reference label from the user's searched phrase."""
+    cleaned = _clean_temporal_clause(phrase)
+    if not cleaned:
+        fallback = clean_timeline_title(fallback_title, fallback_app)
+        return truncate_label(fallback, max_chars=max_chars)
+    return truncate_label(_smart_title_case(cleaned), max_chars=max_chars)
+
+
+def format_short_reference_label(reference_label: str, max_chars: int = 24) -> str:
+    """Return a concise label for the banner jump button."""
+    return truncate_label(reference_label, max_chars=max_chars)
 
 
 def format_short_clock(ts_ms: int) -> str:
@@ -202,28 +344,136 @@ def parse_temporal_query(query: str) -> ParsedTemporalQuery | None:
     if m_split:
         relation = _keyword_to_relation(m_split.group("kw"))
         target_clean = _clean_temporal_clause(m_split.group("target"))
-        anchor_clean = _clean_temporal_clause(m_split.group("anchor"))
-        if anchor_clean:
+        ref_clean = _clean_temporal_clause(m_split.group("reference"))
+        if ref_clean:
             return ParsedTemporalQuery(
                 relation=relation,
                 target_query=target_clean,
-                anchor_query=anchor_clean,
+                reference_query=ref_clean,
+                reference_label=format_reference_label(ref_clean),
                 raw_query=raw,
             )
 
-    m_anchor = _TEMPORAL_ANCHOR_ONLY_RE.match(raw)
-    if m_anchor:
-        relation = _keyword_to_relation(m_anchor.group("kw"))
-        anchor_clean = _clean_temporal_clause(m_anchor.group("anchor"))
-        if anchor_clean:
+    m_ref = _TEMPORAL_REFERENCE_ONLY_RE.match(raw)
+    if m_ref:
+        relation = _keyword_to_relation(m_ref.group("kw"))
+        ref_clean = _clean_temporal_clause(m_ref.group("reference"))
+        if ref_clean:
             return ParsedTemporalQuery(
                 relation=relation,
                 target_query="",
-                anchor_query=anchor_clean,
+                reference_query=ref_clean,
+                reference_label=format_reference_label(ref_clean),
                 raw_query=raw,
             )
 
     return None
+
+
+def list_around_cursor_page(
+    conn: sqlite3.Connection,
+    *,
+    ref_ms: int,
+    ref_id: str,
+    app_name: str | None = None,
+    before_cursor_ms: int | None = None,
+    before_cursor_id: str | None = None,
+    after_cursor_ms: int | None = None,
+    after_cursor_id: str | None = None,
+    before_exhausted: bool = False,
+    after_exhausted: bool = False,
+    limit: int = 10,
+    collapse_consecutive: bool = True,
+) -> AroundCursorPage:
+    """Step outward from ``(ref_ms, ref_id)`` by ``abs(captured_at_ms - ref_ms)`` in bounded batches."""
+    if limit <= 0:
+        return AroundCursorPage(
+            items=[],
+            next_before_ms=before_cursor_ms,
+            next_before_id=before_cursor_id,
+            next_after_ms=after_cursor_ms,
+            next_after_id=after_cursor_id,
+            before_exhausted=before_exhausted,
+            after_exhausted=after_exhausted,
+            has_more=False,
+        )
+
+    b_ms = ref_ms if before_cursor_ms is None else before_cursor_ms
+    b_id = ref_id if before_cursor_id is None else before_cursor_id
+    a_ms = ref_ms if after_cursor_ms is None else after_cursor_ms
+    a_id = ref_id if after_cursor_id is None else after_cursor_id
+
+    before_page = (
+        CursorPage(items=[], has_more=False)
+        if before_exhausted
+        else list_timeline_cursor(
+            conn,
+            app_name=app_name,
+            cursor_ms=b_ms,
+            cursor_id=b_id,
+            direction="before",
+            limit=limit,
+            collapse_consecutive=collapse_consecutive,
+        )
+    )
+    after_page = (
+        CursorPage(items=[], has_more=False)
+        if after_exhausted
+        else list_timeline_cursor(
+            conn,
+            app_name=app_name,
+            cursor_ms=a_ms,
+            cursor_id=a_id,
+            direction="after",
+            limit=limit,
+            collapse_consecutive=collapse_consecutive,
+        )
+    )
+
+    b_items = before_page.items
+    a_items = after_page.items
+    bi = 0
+    ai = 0
+    selected: list[CaptureRecord] = []
+    next_b_ms, next_b_id = b_ms, b_id
+    next_a_ms, next_a_id = a_ms, a_id
+
+    while len(selected) < limit and (bi < len(b_items) or ai < len(a_items)):
+        pick_before: bool
+        if bi < len(b_items) and ai < len(a_items):
+            db = abs(b_items[bi].captured_at_ms - ref_ms)
+            da = abs(a_items[ai].captured_at_ms - ref_ms)
+            pick_before = db <= da
+        elif bi < len(b_items):
+            pick_before = True
+        else:
+            pick_before = False
+
+        if pick_before:
+            item = b_items[bi]
+            bi += 1
+            selected.append(item)
+            next_b_ms, next_b_id = item.captured_at_ms, item.capture_id
+        else:
+            item = a_items[ai]
+            ai += 1
+            selected.append(item)
+            next_a_ms, next_a_id = item.captured_at_ms, item.capture_id
+
+    new_before_exhausted = before_exhausted or (bi >= len(b_items) and not before_page.has_more)
+    new_after_exhausted = after_exhausted or (ai >= len(a_items) and not after_page.has_more)
+    has_more = (not new_before_exhausted) or (not new_after_exhausted)
+
+    return AroundCursorPage(
+        items=selected,
+        next_before_ms=next_b_ms,
+        next_before_id=next_b_id,
+        next_after_ms=next_a_ms,
+        next_after_id=next_a_id,
+        before_exhausted=new_before_exhausted,
+        after_exhausted=new_after_exhausted,
+        has_more=has_more,
+    )
 
 
 def compute_app_cue_boost(query: str, app_name: str, window_title: str = "") -> float:

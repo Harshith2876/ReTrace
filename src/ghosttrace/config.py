@@ -37,7 +37,6 @@ class CaptureConfig(BaseModel):
             "wmplayer.exe",
             "potplayermini64.exe",
             "netflix.exe",
-            "spotify.exe",
         ]
     )
     media_blocked_title_keywords: list[str] = Field(
@@ -184,11 +183,20 @@ class RecallConfig(BaseModel):
     min_semantic_score: float = 0.28
 
 
+class UIConfig(BaseModel):
+    """Spotlight UI pagination and widget cap settings."""
+
+    timeline_page_size: int = 10
+    max_rendered_cards: int = 100
+
+
 class PrivacyConfig(BaseModel):
     """Privacy gate blocklists and secret detection settings."""
 
     bypass_privacy_gate: bool = False
+    ignore_url_slugs: bool = True
     blocked_window_keywords: list[str] = Field(default_factory=list)
+    blocked_title_keywords: list[str] = Field(default_factory=list)
     blocked_domains: list[str] = Field(default_factory=list)
     secret_patterns: list[str] = Field(default_factory=list)
     entropy_threshold: float = 4.3
@@ -205,6 +213,7 @@ class GhostTraceConfig(BaseModel):
     session: SessionConfig = Field(default_factory=SessionConfig)
     indexing: IndexingConfig = Field(default_factory=IndexingConfig)
     recall: RecallConfig = Field(default_factory=RecallConfig)
+    ui: UIConfig = Field(default_factory=UIConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
 
     def resolve_db_path(self, base_dir: Path | None = None) -> Path | str:
