@@ -137,7 +137,6 @@ def test_media_filter_fullscreen_video_idle_and_battery() -> None:
     # Media players and video keywords
     for app, title, uri in [
         ("vlc.exe", "lecture.mp4 - VLC media player", None),
-        ("chrome.exe", "Funny Cats - YouTube", "https://www.youtube.com/watch?v=123"),
         ("chrome.exe", "Instagram Reels", "https://www.instagram.com/reels/abc"),
         ("chrome.exe", "Trending Shorts", "https://www.youtube.com/shorts/xyz"),
         ("Netflix.exe", "Netflix", None),

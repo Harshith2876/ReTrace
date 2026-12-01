@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Callable
+from urllib.parse import urlparse
 
 from pydantic import BaseModel
 
@@ -88,6 +89,32 @@ def is_fullscreen_window(
     )
 
 
+def _extract_hostname(source_uri: str | None) -> str:
+    """Extract normalized lowercase hostname from a URI or bare domain."""
+    if not source_uri:
+        return ""
+    candidate = source_uri.strip()
+    if not candidate:
+        return ""
+    parsed = urlparse(candidate if "://" in candidate else f"https://{candidate}")
+    return (parsed.hostname or "").lower().rstrip(".")
+
+
+def _domain_matches(host: str, domain: str) -> bool:
+    """Return True if ``host`` equals or is a subdomain of ``domain``."""
+    target = domain.lower().strip().lstrip(".")
+    if not host or not target:
+        return False
+    return host == target or host.endswith(f".{target}")
+
+
+def _is_youtube_context(host: str, title_lower: str) -> bool:
+    """Return True for YouTube URLs/titles so pHash settle/motion guard handles playback."""
+    if host:
+        return _domain_matches(host, "youtube.com") or _domain_matches(host, "youtu.be")
+    return "youtube" in title_lower
+
+
 def evaluate_media_filter(
     app_name: str | None,
     window_title: str | None,
@@ -99,12 +126,13 @@ def evaluate_media_filter(
     is_idle_or_locked: bool = False,
     config: CaptureConfig | None = None,
 ) -> MediaFilterResult:
-    """Stage 1 filter: skip fullscreen, active video/media players, and idle/locked screens."""
+    """Stage 1 filter: skip fullscreen media portals, dedicated players, and idle/locked screens."""
     cfg = config if config is not None else load_config().capture
 
     app_lower = (app_name or "").strip().lower()
     title_lower = (window_title or "").strip().lower()
     uri_lower = (source_uri or "").strip().lower()
+    host = _extract_hostname(source_uri)
 
     if is_idle_or_locked:
         return MediaFilterResult(
@@ -122,19 +150,32 @@ def evaluate_media_filter(
                 matched_rule=f"idle_lock_title:{lock_kw}",
             )
 
-    if is_fullscreen or is_fullscreen_window(window_bounds, screen_size):
+    blocked_apps = {
+        app.strip().lower()
+        for app in (*cfg.blocked_media_apps, *cfg.media_blocked_apps)
+        if app.strip()
+    }
+    if app_lower and app_lower in blocked_apps:
         return MediaFilterResult(
             allowed=False,
-            reason="Skipped frame: active window is fullscreen.",
-            matched_rule="fullscreen_window",
+            reason=f"Skipped frame: active media player app '{app_name}'.",
+            matched_rule=f"media_blocked_app:{app_lower}",
         )
 
-    for blocked_app in cfg.media_blocked_apps:
-        if blocked_app.strip().lower() == app_lower and app_lower:
+    if is_fullscreen or is_fullscreen_window(window_bounds, screen_size):
+        if host:
+            for domain in cfg.fullscreen_media_domains:
+                if _domain_matches(host, domain):
+                    return MediaFilterResult(
+                        allowed=False,
+                        reason=f"Skipped frame: fullscreen media domain '{domain}'.",
+                        matched_rule=f"fullscreen_media_domain:{domain}",
+                    )
+        if not _is_youtube_context(host, title_lower):
             return MediaFilterResult(
                 allowed=False,
-                reason=f"Skipped frame: active media player app '{app_name}'.",
-                matched_rule=f"media_blocked_app:{blocked_app}",
+                reason="Skipped frame: active window is fullscreen.",
+                matched_rule="fullscreen_window",
             )
 
     for media_kw in cfg.media_blocked_title_keywords:

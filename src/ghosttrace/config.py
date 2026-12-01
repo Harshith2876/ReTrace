@@ -39,9 +39,27 @@ class CaptureConfig(BaseModel):
             "netflix.exe",
         ]
     )
+    blocked_media_apps: list[str] = Field(
+        default_factory=lambda: [
+            "vlc.exe",
+            "mpv.exe",
+            "wmplayer.exe",
+            "potplayermini64.exe",
+            "netflix.exe",
+        ]
+    )
+    fullscreen_media_domains: list[str] = Field(
+        default_factory=lambda: [
+            "netflix.com",
+            "primevideo.com",
+            "hotstar.com",
+            "twitch.tv",
+            "disneyplus.com",
+            "hulu.com",
+        ]
+    )
     media_blocked_title_keywords: list[str] = Field(
         default_factory=lambda: [
-            "youtube",
             "netflix",
             "twitch",
             "reels",
