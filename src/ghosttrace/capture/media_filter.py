@@ -55,8 +55,13 @@ def get_power_status(
 
     plugged = getattr(battery, "power_plugged", True)
     percent = getattr(battery, "percent", None)
-    if plugged or percent is None:
-        return PowerStatus(on_battery=not bool(plugged), percent=percent)
+    on_battery = not bool(plugged)
+    if not on_battery or percent is None:
+        return PowerStatus(
+            on_battery=on_battery,
+            percent=float(percent) if percent is not None else None,
+            pause_vlm=bool(on_battery and v_cfg.vlm_pause_on_battery),
+        )
 
     is_low = float(percent) <= float(cap_cfg.low_battery_percent)
     return PowerStatus(
@@ -64,7 +69,7 @@ def get_power_status(
         percent=float(percent),
         is_low_battery=is_low,
         debounce_multiplier=cap_cfg.low_battery_debounce_multiplier if is_low else 1.0,
-        pause_vlm=bool(is_low and v_cfg.pause_on_low_battery),
+        pause_vlm=bool(v_cfg.vlm_pause_on_battery or (is_low and v_cfg.pause_on_low_battery)),
     )
 
 

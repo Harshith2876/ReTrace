@@ -148,10 +148,11 @@ def test_selective_vlm_routing_and_compact_json_and_ollama_mock(monkeypatch) -> 
     # Mock ollama module to verify in-RAM JPEG bytes without disk access
     captured_call: dict = {}
 
-    def _fake_chat(*, model, messages, format):
+    def _fake_chat(*, model, messages, format, options=None):
         captured_call["model"] = model
         captured_call["images"] = messages[0]["images"]
         captured_call["format"] = format
+        captured_call["options"] = options
         return {
             "message": {
                 "content": VisionPayload(
@@ -172,7 +173,8 @@ def test_selective_vlm_routing_and_compact_json_and_ollama_mock(monkeypatch) -> 
     payload = extractor.extract(frame, figma_uia)
     assert payload is not None
     assert payload.screen_type == "diagram"
-    assert captured_call["model"] == "smolvlm2:500m"
+    assert captured_call["model"] == "hf.co/ggml-org/SmolVLM2-256M-Video-Instruct-GGUF:Q8_0"
+    assert captured_call["options"]["temperature"] == 0.2
     assert isinstance(captured_call["images"][0], bytes)
     assert captured_call["images"][0].startswith(b"\xff\xd8")
 

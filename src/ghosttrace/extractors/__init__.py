@@ -16,9 +16,11 @@ from ghosttrace.extractors.uia_windows import (
 from ghosttrace.extractors.vlm_runner import (
     NullVisionExtractor,
     OllamaSmolVLMExtractor,
+    VLMCooldownTracker,
     VisionExtractor,
     VisionPayload,
     should_run_vlm,
+    summarize_text_snapshot,
 )
 
 __all__ = [
@@ -27,6 +29,7 @@ __all__ = [
     "OllamaSmolVLMExtractor",
     "UIAContext",
     "UIAProvider",
+    "VLMCooldownTracker",
     "VisionExtractor",
     "VisionPayload",
     "WinOCRProvider",
@@ -36,4 +39,5 @@ __all__ = [
     "run_conditional_ocr",
     "should_run_ocr",
     "should_run_vlm",
+    "summarize_text_snapshot",
 ]

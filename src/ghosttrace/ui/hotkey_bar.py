@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import queue
 import re
 import signal
 import sys
@@ -14,7 +15,8 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 
-from ghosttrace.config import RecallConfig, UIConfig, load_config
+from ghosttrace.config import RecallConfig, UIConfig, VLMConfig, load_config
+from ghosttrace.extractors.vlm_runner import summarize_text_snapshot
 from ghosttrace.recall.hybrid_search import HybridSearcher, SearchHit, clean_snippet
 from ghosttrace.recall.source_jump import (
     JumpAction,
@@ -37,6 +39,7 @@ from ghosttrace.recall.temporal_search import (
 )
 from ghosttrace.schemas import CaptureRecord
 from ghosttrace.storage.db import list_timeline_cursor
+from ghosttrace.storage.indexer import get_capture_on_demand_summary, save_capture_on_demand_summary
 
 # Win32 RegisterHotKey constants
 MOD_ALT = 0x0001
@@ -341,7 +344,11 @@ class SpotlightEntry(BaseModel):
     short_link: str = ""
     source_uri: str | None = None
     full_text: str = ""
-    open_tabs: list[str] = []
+    open_tabs: list[str] = Field(default_factory=list)
+    visual_summary: str | None = None
+    key_entities: list[str] = Field(default_factory=list)
+    screen_type: str | None = None
+    on_demand_summary: str | None = None
     match_quality: str = "exact"
     captured_at_ms: int = 0
     temporal_anchor: TemporalAnchorInfo | None = None
@@ -368,16 +375,23 @@ def _strip_app_header_from_text(text: str, app_name: str, window_title: str) -> 
     return "\n".join(lines).strip()
 
 
-def _extract_open_tabs_from_json(structured_json: str | None) -> list[str]:
+def _parse_structured_metadata(structured_json: str | None) -> dict[str, Any]:
     if not structured_json:
-        return []
+        return {}
     try:
         parsed = json.loads(structured_json)
-        tabs = parsed.get("open_tabs") if isinstance(parsed, dict) else None
-        if isinstance(tabs, list):
-            return [str(t).strip() for t in tabs if str(t).strip()]
+        if isinstance(parsed, dict):
+            return parsed
     except Exception:
         pass
+    return {}
+
+
+def _extract_open_tabs_from_json(structured_json: str | None) -> list[str]:
+    parsed = _parse_structured_metadata(structured_json)
+    tabs = parsed.get("open_tabs")
+    if isinstance(tabs, list):
+        return [str(t).strip() for t in tabs if str(t).strip()]
     return []
 
 
@@ -430,7 +444,22 @@ def format_hit_to_entry(hit: SearchHit, *, full_text: str | None = None) -> Spot
         resolved_full_text = cap.window_title
 
     display_title = clean_display_title(cap.window_title, cap.app_name)
+    meta = _parse_structured_metadata(cap.structured_json)
     open_tabs = _extract_open_tabs_from_json(cap.structured_json)
+    raw_vis = meta.get("visual_summary")
+    visual_summary = str(raw_vis).strip() if isinstance(raw_vis, str) and raw_vis.strip() else None
+    raw_ents = meta.get("key_entities")
+    key_entities = (
+        [str(e).strip() for e in raw_ents if str(e).strip()]
+        if isinstance(raw_ents, list)
+        else []
+    )
+    raw_stype = meta.get("screen_type")
+    screen_type = str(raw_stype).strip() if isinstance(raw_stype, str) and raw_stype.strip() else None
+    raw_ods = meta.get("on_demand_summary")
+    on_demand_summary = (
+        str(raw_ods).strip() if isinstance(raw_ods, str) and raw_ods.strip() else None
+    )
 
     return SpotlightEntry(
         capture_id=cap.capture_id,
@@ -450,6 +479,10 @@ def format_hit_to_entry(hit: SearchHit, *, full_text: str | None = None) -> Spot
         source_uri=cap.source_uri,
         full_text=resolved_full_text,
         open_tabs=open_tabs,
+        visual_summary=visual_summary,
+        key_entities=key_entities,
+        screen_type=screen_type,
+        on_demand_summary=on_demand_summary,
         match_quality=hit.match_quality,
         captured_at_ms=cap.captured_at_ms,
         temporal_anchor=hit.temporal_anchor,
@@ -546,14 +579,26 @@ class SpotlightController:
         *,
         config: RecallConfig | None = None,
         ui_config: UIConfig | None = None,
+        vlm_config: VLMConfig | None = None,
         jump_executor: Callable[[JumpAction], bool] | None = None,
+        summarizer: Callable[[str, str], str] | None = None,
         scope_label: str = "Scanning all apps",
     ) -> None:
         self.searcher = searcher
-        full_cfg = load_config() if (config is None or ui_config is None) else None
+        full_cfg = (
+            load_config()
+            if (config is None or ui_config is None or vlm_config is None)
+            else None
+        )
         self.config = config if config is not None else full_cfg.recall  # type: ignore[union-attr]
         self.ui_config = ui_config if ui_config is not None else full_cfg.ui  # type: ignore[union-attr]
+        self.vlm_config = vlm_config if vlm_config is not None else full_cfg.vlm  # type: ignore[union-attr]
         self.jump_executor = jump_executor if jump_executor is not None else execute_jump
+        self.summarizer = (
+            summarizer
+            if summarizer is not None
+            else (lambda text, ctx: summarize_text_snapshot(text, ctx, config=self.vlm_config))
+        )
         self.scope_label = scope_label
         self.last_temporal_reference: TemporalReferenceInfo | None = None
         self.last_temporal_anchor: TemporalReferenceInfo | None = None
@@ -1022,6 +1067,77 @@ class SpotlightController:
         except Exception:
             return 0
 
+    def get_cached_summary(self, capture_id: str) -> str | None:
+        """Return cached on-demand summary from SQLite ``structured_json`` if present."""
+        try:
+            return get_capture_on_demand_summary(self.searcher.conn, capture_id)
+        except Exception:
+            return None
+
+    def cache_on_demand_summary(self, capture_id: str, summary: str) -> bool:
+        """Persist ``structured_json['on_demand_summary']`` into SQLite."""
+        try:
+            return save_capture_on_demand_summary(self.searcher.conn, capture_id, summary)
+        except Exception:
+            return False
+
+    def build_summary_context(self, capture_id: str) -> tuple[str, str]:
+        """Gather preserved capture text and ``t-1`` / ``t+1`` neighbor context."""
+        cap = self._fetch_capture_row(capture_id)
+        if cap is None:
+            return "", ""
+
+        full_text = self._fetch_capture_full_text(capture_id)
+        header = f"App: {friendly_app_name(cap.app_name)} | Window: {cap.window_title}"
+        if cap.source_uri:
+            header += f" | Source: {cap.source_uri}"
+        snapshot_text = f"{header}\n{full_text}".strip() if full_text else header
+
+        prev_cap = self._fetch_capture_row(cap.prev_capture_id)
+        next_cap = self._fetch_capture_row(cap.next_capture_id)
+        if prev_cap is None or next_cap is None:
+            tl = self.get_timeline(capture_id, before=1, after=1)
+            if tl is not None:
+                if prev_cap is None and tl.before:
+                    prev_cap = self._fetch_capture_row(tl.before[-1].capture_id)
+                if next_cap is None and tl.after:
+                    next_cap = self._fetch_capture_row(tl.after[0].capture_id)
+
+        neighbor_parts: list[str] = []
+        for label, n_cap in (("Previous (t-1)", prev_cap), ("Next (t+1)", next_cap)):
+            if n_cap is None:
+                continue
+            n_title = clean_display_title(n_cap.window_title, n_cap.app_name)
+            n_text = clean_snippet(self._fetch_capture_full_text(n_cap.capture_id), max_chars=160)
+            line = f"{label}: {friendly_app_name(n_cap.app_name)} — {n_title}"
+            if n_text and n_text.lower() != n_title.lower():
+                line += f" ({n_text})"
+            neighbor_parts.append(line)
+
+        return snapshot_text, "\n".join(neighbor_parts)
+
+    def run_summarizer(self, snapshot_text: str, neighbor_context: str = "") -> str:
+        """Execute the configured text summarizer without touching SQLite."""
+        if not snapshot_text.strip():
+            return ""
+        return (self.summarizer(snapshot_text, neighbor_context) or "").strip()
+
+    def summarize_entry(self, capture_id: str, *, force_refresh: bool = False) -> str:
+        """Return cached or freshly generated on-demand summary and cache it into SQLite."""
+        if not force_refresh:
+            cached = self.get_cached_summary(capture_id)
+            if cached:
+                return cached
+
+        snapshot_text, neighbor_context = self.build_summary_context(capture_id)
+        if not snapshot_text.strip():
+            return ""
+
+        summary = self.run_summarizer(snapshot_text, neighbor_context)
+        if summary:
+            self.cache_on_demand_summary(capture_id, summary)
+        return summary
+
 
 class _MSG(ctypes.Structure):
     _fields_ = [
@@ -1161,6 +1277,9 @@ class SpotlightPopupApp:
         self._pill_buttons: dict[str | None, Any] = {}
         self._visible = False
         self._stop_requested = False
+        self._destroyed = False
+        self._summarizing_capture_id: str | None = None
+        self._summary_results: queue.SimpleQueue[tuple[str, str, str | None]] = queue.SimpleQueue()
         self._heartbeat_id: str | None = None
         self._search_after_id: str | None = None
 
@@ -1496,6 +1615,25 @@ class SpotlightPopupApp:
             state="disabled",
         )
         self.copy_btn.pack(side="left", padx=(8, 0))
+
+        self.summarize_btn = tk.Button(
+            self.action_row,
+            text="Summarize",
+            command=self._on_summarize,
+            bg=_BTN_SECONDARY_BG,
+            fg=_PILL_TEXT,
+            activebackground=_BTN_SECONDARY_HOVER,
+            activeforeground=_TEXT_PRIMARY,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            relief="flat",
+            font=("Segoe UI", 9),
+            padx=10,
+            pady=6,
+            cursor="hand2",
+            state="disabled",
+        )
+        self.summarize_btn.pack(side="left", padx=(8, 0))
 
         self.reveal_btn = tk.Button(
             self.action_row,
@@ -2240,6 +2378,7 @@ class SpotlightPopupApp:
         self._set_detail_text(body)
         self.open_btn.configure(state="disabled")
         self.copy_btn.configure(state="disabled")
+        self.summarize_btn.configure(text="Summarize", state="disabled")
         self.reveal_btn.pack_forget()
         self.status_lbl.configure(text=status)
         self.root.after_idle(self._position_paned_sash)
@@ -2518,9 +2657,30 @@ class SpotlightPopupApp:
             self.copy_btn.configure(state="disabled")
             self.reveal_btn.pack_forget()
 
-        body = entry.full_text or entry.snippet
+        if self._summarizing_capture_id == entry.capture_id:
+            self.summarize_btn.configure(text="Summarizing...", state="disabled")
+        else:
+            self.summarize_btn.configure(text="Summarize", state="normal")
+
+        sections: list[str] = []
+        if entry.on_demand_summary:
+            sections.append(f"── AI Summary ──\n{entry.on_demand_summary}")
+        base_body = entry.full_text or entry.snippet
+        if (
+            entry.visual_summary
+            and entry.visual_summary.strip()
+            and entry.visual_summary.strip() not in base_body
+        ):
+            v_label = f"── Visual Summary ({entry.screen_type}) ──" if entry.screen_type else "── Visual Summary ──"
+            v_block = f"{v_label}\n{entry.visual_summary}"
+            if entry.key_entities:
+                v_block += f"\nEntities: {', '.join(entry.key_entities)}"
+            sections.append(v_block)
+        if base_body:
+            sections.append(base_body)
         if entry.neighbor_hint:
-            body = f"{body}\n\n── Temporal Context ──\n{entry.neighbor_hint}"
+            sections.append(f"── Temporal Context ──\n{entry.neighbor_hint}")
+        body = "\n\n".join(sections)
 
         muted_suffix = ""
         if entry.open_tabs:
@@ -2537,6 +2697,98 @@ class SpotlightPopupApp:
                 f"{entry.jump_action.display_hint}  •  Alt+←/→: Timeline  •  F11: View"
             )
         )
+
+    def _on_summarize(self) -> None:
+        entry = self._current_action_entry()
+        if entry is None:
+            return
+        capture_id = entry.capture_id
+
+        cached = self.controller.get_cached_summary(capture_id)
+        if cached:
+            entry.on_demand_summary = cached
+            self._update_details_panel(entry, is_scrubbed=(self._scrubbed_from_idx is not None))
+            self.status_lbl.configure(text="Loaded cached summary.")
+            return
+
+        if self._summarizing_capture_id == capture_id:
+            return
+
+        snapshot_text, neighbor_ctx = self.controller.build_summary_context(capture_id)
+        if not snapshot_text.strip():
+            self.status_lbl.configure(text="No preserved text available to summarize.")
+            return
+
+        self._summarizing_capture_id = capture_id
+        self.summarize_btn.configure(text="Summarizing...", state="disabled")
+        self.status_lbl.configure(text="Summarizing memory locally with SmolVLM2...")
+
+        def _worker() -> None:
+            summary_out = ""
+            err_msg: str | None = None
+            try:
+                summary_out = self.controller.run_summarizer(snapshot_text, neighbor_ctx)
+                if not summary_out:
+                    err_msg = "Summary unavailable — check local Ollama & SmolVLM2."
+            except Exception as exc:
+                err_msg = f"Summary failed: {exc}"
+            if not self._destroyed:
+                self._summary_results.put((capture_id, summary_out, err_msg))
+
+        threading.Thread(
+            target=_worker,
+            name="ghosttrace-ui-summarize",
+            daemon=True,
+        ).start()
+
+    def _drain_summary_results(self) -> None:
+        """Process completed background summary results safely on the Tk main thread."""
+        while not self._summary_results.empty():
+            try:
+                cid, summary_out, err_msg = self._summary_results.get_nowait()
+            except queue.Empty:
+                break
+            self._on_summary_ready(cid, summary_out, err_msg)
+
+    def _on_summary_ready(
+        self,
+        capture_id: str,
+        summary: str,
+        err_msg: str | None = None,
+    ) -> None:
+        if self._destroyed:
+            return
+        if self._summarizing_capture_id == capture_id:
+            self._summarizing_capture_id = None
+
+        if summary:
+            self.controller.cache_on_demand_summary(capture_id, summary)
+            for item in self.entries:
+                if item.capture_id == capture_id:
+                    item.on_demand_summary = summary
+            for item in self._pagination.ranked_cache:
+                if item.capture_id == capture_id:
+                    item.on_demand_summary = summary
+            if self._active_entry is not None and self._active_entry.capture_id == capture_id:
+                self._active_entry.on_demand_summary = summary
+                self._update_details_panel(
+                    self._active_entry,
+                    is_scrubbed=(self._scrubbed_from_idx is not None),
+                )
+            else:
+                self.summarize_btn.configure(
+                    text="Summarize",
+                    state="normal" if self._active_entry is not None else "disabled",
+                )
+            self.status_lbl.configure(text="Summary cached locally.")
+        else:
+            self.summarize_btn.configure(
+                text="Summarize",
+                state="normal" if self._active_entry is not None else "disabled",
+            )
+            self.status_lbl.configure(
+                text=err_msg or "Summary unavailable — check local Ollama & SmolVLM2."
+            )
 
     def _current_action_entry(self) -> SpotlightEntry | None:
         if self._active_entry is not None:
@@ -2606,14 +2858,15 @@ class SpotlightPopupApp:
             pass
 
     def _heartbeat(self) -> None:
-        """Periodic 200ms heartbeat so Python signal handlers (Ctrl+C) wake mainloop."""
+        """Periodic 100ms heartbeat to drain async UI results and wake mainloop on Ctrl+C."""
         if self._stop_requested:
             try:
                 self.root.quit()
             except Exception:
                 pass
             return
-        self._heartbeat_id = self.root.after(200, self._heartbeat)
+        self._drain_summary_results()
+        self._heartbeat_id = self.root.after(100, self._heartbeat)
 
     def run(self) -> None:
         is_main = threading.current_thread() is threading.main_thread()
@@ -2626,7 +2879,7 @@ class SpotlightPopupApp:
             signal.signal(signal.SIGINT, _handle_sigint)
 
         self._stop_requested = False
-        self._heartbeat_id = self.root.after(200, self._heartbeat)
+        self._heartbeat_id = self.root.after(100, self._heartbeat)
         try:
             self.root.mainloop()
         finally:
@@ -2647,6 +2900,7 @@ class SpotlightPopupApp:
             self.shutdown()
 
     def shutdown(self) -> None:
+        self._destroyed = True
         if self.hotkey_listener is not None:
             self.hotkey_listener.stop()
         if self.on_close is not None:

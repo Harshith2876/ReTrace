@@ -6,7 +6,9 @@ import os
 import tomllib
 from pathlib import Path
 
-from pydantic import BaseModel, Field
+from typing import Any
+
+from pydantic import BaseModel, Field, model_validator
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = _PROJECT_ROOT / "config" / "default.toml"
@@ -117,11 +119,25 @@ class ExtractionConfig(BaseModel):
 class VLMConfig(BaseModel):
     """Tier 3 selective local VLM (Ollama SmolVLM2) configuration."""
 
-    vlm_enabled: bool = False
-    model_name: str = "smolvlm2:500m"
+    vlm_enabled: bool = True
+    vlm_model: str = "hf.co/ggml-org/SmolVLM2-256M-Video-Instruct-GGUF:Q8_0"
+    vlm_max_dim: int = 512
+    vlm_max_calls_per_min: int = 3
+    vlm_timeout_sec: float = 25.0
+    vlm_pause_on_battery: bool = True
     max_payload_bytes: int = 1800
     jpeg_quality: int = 80
-    pause_on_low_battery: bool = True
+    eligible_apps: list[str] = Field(
+        default_factory=lambda: [
+            "photos.exe",
+            "microsoft.photos.exe",
+            "screensketch.exe",
+            "powerpnt.exe",
+            "spotify.exe",
+            "figma.exe",
+            "mspaint.exe",
+        ]
+    )
     eligible_categories: list[str] = Field(
         default_factory=lambda: [
             "diagram",
@@ -144,14 +160,22 @@ class VLMConfig(BaseModel):
             "powerpoint",
             "google slides",
             "keynote",
+            "slides",
+            "myntra",
             "amazon",
+            "flipkart",
+            "ajio",
             "ebay",
             "etsy",
             "shopify",
+            "diagram",
+            "flowchart",
             "chart",
             "dashboard",
             "grafana",
             "architecture",
+            "whiteboard",
+            "canvas",
         ]
     )
     skip_plain_apps: list[str] = Field(
@@ -160,6 +184,7 @@ class VLMConfig(BaseModel):
             "powershell.exe",
             "pwsh.exe",
             "cmd.exe",
+            "explorer.exe",
             "notepad.exe",
             "notepad++.exe",
             "code.exe",
@@ -167,6 +192,34 @@ class VLMConfig(BaseModel):
             "pycharm64.exe",
         ]
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_legacy_vlm_keys(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        copied = dict(data)
+        if "model_name" in copied and "vlm_model" not in copied:
+            copied["vlm_model"] = copied.pop("model_name")
+        if "pause_on_low_battery" in copied and "vlm_pause_on_battery" not in copied:
+            copied["vlm_pause_on_battery"] = copied.pop("pause_on_low_battery")
+        return copied
+
+    @property
+    def model_name(self) -> str:
+        return self.vlm_model
+
+    @model_name.setter
+    def model_name(self, value: str) -> None:
+        self.vlm_model = value
+
+    @property
+    def pause_on_low_battery(self) -> bool:
+        return self.vlm_pause_on_battery
+
+    @pause_on_low_battery.setter
+    def pause_on_low_battery(self, value: bool) -> None:
+        self.vlm_pause_on_battery = value
 
 
 class SessionConfig(BaseModel):

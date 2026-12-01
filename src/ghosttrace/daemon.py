@@ -117,11 +117,12 @@ class CaptureDaemon:
     def _run_loop(self) -> None:
         with _windows_com_context():
             conn = init_db(self.db_path)
+            pipeline: IngestionPipeline | None = None
             try:
                 pipeline = (
                     self.pipeline_factory(conn, self.config)
                     if self.pipeline_factory is not None
-                    else IngestionPipeline(conn, config=self.config)
+                    else IngestionPipeline(conn, config=self.config, async_vlm=True)
                 )
                 while not self._stop_event.is_set():
                     if self._pause_event.is_set():
@@ -151,4 +152,9 @@ class CaptureDaemon:
 
                     self._stop_event.wait(self.poll_interval_s)
             finally:
+                if pipeline is not None and hasattr(pipeline, "stop"):
+                    try:
+                        pipeline.stop()
+                    except Exception:
+                        pass
                 conn.close()

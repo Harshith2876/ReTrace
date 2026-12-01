@@ -79,13 +79,25 @@ ocr_force_title_keywords = [
 ]
 
 [vlm]
-# Disabled by default for lean Week 1 dogfooding (UIA + conditional Native OCR only).
-# Set OLLAMA_MODELS (e.g. D:\Models\ollama) if enabling local SmolVLM2 weights.
-vlm_enabled = false
-model_name = "smolvlm2:500m"
+# Phase 2 Visual Intelligence: SmolVLM2-256M via local Ollama (zero-disk RAM-only).
+# Set OLLAMA_MODELS (e.g. D:\Models\ollama) if storing Ollama weights on Drive D.
+vlm_enabled = true
+vlm_model = "hf.co/ggml-org/SmolVLM2-256M-Video-Instruct-GGUF:Q8_0"
+vlm_max_dim = 512
+vlm_max_calls_per_min = 3
+vlm_timeout_sec = 25.0
+vlm_pause_on_battery = true
 max_payload_bytes = 1800
 jpeg_quality = 80
-pause_on_low_battery = true
+eligible_apps = [
+    "photos.exe",
+    "microsoft.photos.exe",
+    "screensketch.exe",
+    "powerpnt.exe",
+    "spotify.exe",
+    "figma.exe",
+    "mspaint.exe",
+]
 eligible_categories = [
     "diagram",
     "chart",
@@ -105,20 +117,29 @@ eligible_title_keywords = [
     "powerpoint",
     "google slides",
     "keynote",
+    "slides",
+    "myntra",
     "amazon",
+    "flipkart",
+    "ajio",
     "ebay",
     "etsy",
     "shopify",
+    "diagram",
+    "flowchart",
     "chart",
     "dashboard",
     "grafana",
     "architecture",
+    "whiteboard",
+    "canvas",
 ]
 skip_plain_apps = [
     "windowsterminal.exe",
     "powershell.exe",
     "pwsh.exe",
     "cmd.exe",
+    "explorer.exe",
     "notepad.exe",
     "notepad++.exe",
     "code.exe",

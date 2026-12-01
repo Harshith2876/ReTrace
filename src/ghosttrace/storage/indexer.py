@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 import sqlite3
 import struct
+import threading
 import uuid
 from typing import Any, Protocol, Sequence
 
@@ -247,6 +249,13 @@ class CaptureIndexer:
             if embedder is not None
             else create_embedder(self.config)
         )
+        self._embed_lock = threading.Lock()
+
+    def _embed_texts(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        with self._embed_lock:
+            return self.embedder.embed(texts)
 
     def _get_latest_session_capture(self, session_id: str) -> sqlite3.Row | None:
         return self.conn.execute(
@@ -351,11 +360,7 @@ class CaptureIndexer:
             for piece in split_text_into_chunks(raw_text, self.config.chunk_max_chars):
                 pending_chunks.append((chunk_type, piece))
 
-        embeddings = (
-            self.embedder.embed([text for _, text in pending_chunks])
-            if pending_chunks
-            else []
-        )
+        embeddings = self._embed_texts([text for _, text in pending_chunks])
 
         chunk_records = [
             ChunkRecord(
@@ -378,3 +383,215 @@ class CaptureIndexer:
             capture_id=linked_capture.capture_id,
             chunk_count=len(chunk_records),
         )
+
+    def attach_visual_summary(
+        self,
+        conn_or_capture_id: sqlite3.Connection | str,
+        capture_id_or_result: str | Any,
+        vlm_result: Any | None = None,
+        *,
+        max_payload_bytes: int = 1800,
+    ) -> int:
+        """Attach async VLM structured metadata + embedded chunks to an existing capture."""
+        if isinstance(conn_or_capture_id, sqlite3.Connection):
+            active_conn = conn_or_capture_id
+            capture_id = str(capture_id_or_result)
+            payload = vlm_result
+        else:
+            active_conn = self.conn
+            capture_id = str(conn_or_capture_id)
+            payload = capture_id_or_result
+
+        if payload is None:
+            return 0
+
+        if hasattr(payload, "to_compact_json"):
+            vlm_dict = json.loads(payload.to_compact_json(max_bytes=max_payload_bytes))
+            visual_summary = str(getattr(payload, "visual_summary", "") or "").strip()
+            raw_entities = list(getattr(payload, "key_entities", []) or [])
+        elif hasattr(payload, "model_dump"):
+            vlm_dict = dict(payload.model_dump())
+            visual_summary = str(vlm_dict.get("visual_summary", "") or "").strip()
+            raw_entities = list(vlm_dict.get("key_entities", []) or [])
+        elif isinstance(payload, dict):
+            vlm_dict = dict(payload)
+            visual_summary = str(vlm_dict.get("visual_summary", "") or "").strip()
+            raw_entities = list(vlm_dict.get("key_entities", []) or [])
+        else:
+            return 0
+
+        dedup_entities: list[str] = []
+        seen_ent: set[str] = set()
+        for ent in raw_entities:
+            cleaned = " ".join(str(ent).split()).strip()
+            if cleaned and cleaned.lower() not in seen_ent:
+                seen_ent.add(cleaned.lower())
+                dedup_entities.append(cleaned)
+
+        row = active_conn.execute(
+            """
+            SELECT capture_id, session_id, captured_at_ms, extraction_route, structured_json, is_deleted
+            FROM captures
+            WHERE capture_id = ?
+            """,
+            (capture_id,),
+        ).fetchone()
+        if row is None or bool(row["is_deleted"]):
+            return 0
+
+        existing_json: dict[str, Any] = {}
+        if row["structured_json"]:
+            try:
+                parsed = json.loads(row["structured_json"])
+                if isinstance(parsed, dict):
+                    existing_json = parsed
+            except Exception:
+                existing_json = {}
+
+        merged_json = {**existing_json, **vlm_dict}
+        structured_json_str = json.dumps(merged_json, ensure_ascii=False, separators=(",", ":"))
+
+        route_parts = [p for p in str(row["extraction_route"] or "").split("+") if p]
+        if "vlm" not in route_parts:
+            route_parts.append("vlm")
+        new_route = "+".join(route_parts) if route_parts else "vlm"
+
+        pending_chunks: list[tuple[ChunkType, str]] = []
+        if visual_summary:
+            for piece in split_text_into_chunks(visual_summary, self.config.chunk_max_chars):
+                pending_chunks.append(("visual_summary", piece))
+        if dedup_entities:
+            entities_text = "Entities: " + ", ".join(dedup_entities)
+            for piece in split_text_into_chunks(entities_text, self.config.chunk_max_chars):
+                pending_chunks.append(("entities", piece))
+
+        embeddings = self._embed_texts([text for _, text in pending_chunks])
+
+        with active_conn:
+            active_conn.execute(
+                """
+                UPDATE captures
+                SET structured_json = ?, extraction_route = ?
+                WHERE capture_id = ?
+                """,
+                (structured_json_str, new_route, capture_id),
+            )
+            active_conn.execute(
+                """
+                DELETE FROM chunks
+                WHERE capture_id = ? AND chunk_type IN ('visual_summary', 'entities')
+                """,
+                (capture_id,),
+            )
+            max_idx_row = active_conn.execute(
+                "SELECT COALESCE(MAX(chunk_index), -1) AS max_idx FROM chunks WHERE capture_id = ?",
+                (capture_id,),
+            ).fetchone()
+            base_idx = int(max_idx_row["max_idx"]) + 1 if max_idx_row is not None else 0
+
+            if pending_chunks:
+                active_conn.executemany(
+                    """
+                    INSERT INTO chunks (
+                        chunk_id,
+                        capture_id,
+                        session_id,
+                        chunk_type,
+                        chunk_index,
+                        content_text,
+                        embedding,
+                        embedding_dim,
+                        created_at_ms
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            f"chk_{uuid.uuid4().hex[:16]}",
+                            capture_id,
+                            str(row["session_id"]),
+                            chunk_type,
+                            base_idx + offset,
+                            text,
+                            pack_embedding(vec),
+                            len(vec),
+                            int(row["captured_at_ms"]),
+                        )
+                        for offset, ((chunk_type, text), vec) in enumerate(
+                            zip(pending_chunks, embeddings)
+                        )
+                    ],
+                )
+        return len(pending_chunks)
+
+
+def attach_visual_summary(
+    conn: sqlite3.Connection,
+    capture_id: str,
+    vlm_result: Any,
+    *,
+    embedder: TextEmbedder | None = None,
+    config: IndexingConfig | None = None,
+    max_payload_bytes: int = 1800,
+) -> int:
+    """Module-level convenience helper to attach async VLM enrichment to SQLite."""
+    indexer = CaptureIndexer(conn, embedder=embedder, config=config)
+    return indexer.attach_visual_summary(
+        conn,
+        capture_id,
+        vlm_result,
+        max_payload_bytes=max_payload_bytes,
+    )
+
+
+def get_capture_on_demand_summary(conn: sqlite3.Connection, capture_id: str) -> str | None:
+    """Return cached ``structured_json['on_demand_summary']`` for ``capture_id``, if present."""
+    row = conn.execute(
+        "SELECT structured_json FROM captures WHERE capture_id = ? AND is_deleted = 0",
+        (capture_id,),
+    ).fetchone()
+    if row is None or not row["structured_json"]:
+        return None
+    try:
+        parsed = json.loads(row["structured_json"])
+        if isinstance(parsed, dict):
+            val = parsed.get("on_demand_summary")
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    except Exception:
+        pass
+    return None
+
+
+def save_capture_on_demand_summary(
+    conn: sqlite3.Connection,
+    capture_id: str,
+    summary: str,
+) -> bool:
+    """Persist ``structured_json['on_demand_summary']`` into ``captures`` safely."""
+    cleaned = (summary or "").strip()
+    if not cleaned:
+        return False
+    row = conn.execute(
+        "SELECT structured_json FROM captures WHERE capture_id = ? AND is_deleted = 0",
+        (capture_id,),
+    ).fetchone()
+    if row is None:
+        return False
+
+    existing: dict[str, Any] = {}
+    if row["structured_json"]:
+        try:
+            parsed = json.loads(row["structured_json"])
+            if isinstance(parsed, dict):
+                existing = parsed
+        except Exception:
+            existing = {}
+
+    existing["on_demand_summary"] = cleaned
+    encoded = json.dumps(existing, ensure_ascii=False, separators=(",", ":"))
+    with conn:
+        cur = conn.execute(
+            "UPDATE captures SET structured_json = ? WHERE capture_id = ?",
+            (encoded, capture_id),
+        )
+    return cur.rowcount > 0

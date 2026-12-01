@@ -121,6 +121,21 @@ def cmd_stats(
             "SELECT COUNT(*) FROM captures WHERE is_deleted = 0"
         ).fetchone()[0]
         chunks_count = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+        vlm_enriched_count = conn.execute(
+            """
+            SELECT COUNT(*) FROM captures
+            WHERE is_deleted = 0
+            AND (
+                LOWER(extraction_route) LIKE '%vlm%'
+                OR structured_json LIKE '%"visual_summary"%'
+                OR EXISTS (
+                    SELECT 1 FROM chunks c
+                    WHERE c.capture_id = captures.capture_id
+                    AND c.chunk_type = 'visual_summary'
+                )
+            )
+            """
+        ).fetchone()[0]
     finally:
         conn.close()
 
@@ -149,6 +164,9 @@ def cmd_stats(
     print(f"Sessions:       {sessions_count}")
     print(f"Captures:       {captures_count}")
     print(f"Chunks:         {chunks_count}")
+    print(f"VLM Enabled:    {cfg.vlm.vlm_enabled}")
+    print(f"VLM Model:      {cfg.vlm.vlm_model}")
+    print(f"VLM Enriched Captures: {vlm_enriched_count}")
     print(f"Raw Images in {data_dir_label}: {len(raw_images)} (zero-disk verified: {len(raw_images) == 0})")
     return 0
 
@@ -261,6 +279,7 @@ def cmd_run(
             searcher,
             config=config.recall,
             ui_config=config.ui,
+            vlm_config=config.vlm,
             scope_label=scope_label,
         )
         app = SpotlightPopupApp(

@@ -1,0 +1,603 @@
+"""Offline unit and integration tests for Phase 2 Visual Intelligence (SmolVLM2 + async queue)."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+import threading
+from types import ModuleType, SimpleNamespace
+
+import numpy as np
+from PIL import Image
+
+from ghosttrace.capture.media_filter import get_power_status
+from ghosttrace.capture.ram_capture import CapturedFrame
+from ghosttrace.capture.vlm_queue import LatestFrameVLMQueue
+from ghosttrace.cli import main as cli_main
+from ghosttrace.config import load_config
+from ghosttrace.extractors.uia_windows import UIAContext
+from ghosttrace.extractors.vlm_runner import (
+    OllamaSmolVLMExtractor,
+    VLMCooldownTracker,
+    VisionPayload,
+    should_run_vlm,
+    summarize_text_snapshot,
+)
+from ghosttrace.pipeline import IngestionPipeline
+from ghosttrace.recall.hybrid_search import HybridSearcher
+from ghosttrace.schemas import CaptureRecord
+from ghosttrace.storage.db import init_db
+from ghosttrace.storage.indexer import CaptureIndexer
+from ghosttrace.storage.session_tracker import SessionTracker
+from ghosttrace.ui.hotkey_bar import SpotlightController
+
+
+def _make_frame(value: int, ts_ms: int, *, width: int = 160, height: int = 120) -> CapturedFrame:
+    arr = np.full((height, width, 3), value, dtype=np.uint8)
+    arr[: height // 2, : width // 2, :] = (value + 95) % 256
+    return CapturedFrame(rgb_array=arr, width=width, height=height, captured_at_ms=ts_ms)
+
+
+def test_ollama_extractor_downscales_512px_passes_options_and_wipes_buffers(
+    monkeypatch, tmp_path
+) -> None:
+    captured: dict = {}
+
+    class _FakeClient:
+        def __init__(self, *, timeout: float) -> None:
+            captured["timeout"] = timeout
+
+        def chat(self, *, model, messages, format=None, options=None):
+            captured["model"] = model
+            captured["messages"] = messages
+            captured["format"] = format
+            captured["options"] = options
+            return {
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "screen_type": "shopping",
+                            "visual_summary": "Olive bomber jacket product photo on white background with price tag",
+                            "key_entities": ["HRX", "Bomber Jacket", "hrx", "Olive Green"],
+                            "privacy_risk": "none",
+                        }
+                    )
+                }
+            }
+
+    fake_ollama = ModuleType("ollama")
+    fake_ollama.Client = _FakeClient  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ollama", fake_ollama)
+
+    cfg = load_config().vlm
+    assert cfg.vlm_enabled is True
+    assert cfg.vlm_model == "hf.co/ggml-org/SmolVLM2-256M-Video-Instruct-GGUF:Q8_0"
+    assert cfg.vlm_max_dim == 512
+    assert cfg.vlm_max_calls_per_min == 3
+    assert cfg.vlm_timeout_sec == 25.0
+    assert cfg.vlm_pause_on_battery is True
+
+    extractor = OllamaSmolVLMExtractor(cfg)
+    big_frame = _make_frame(40, 1000, width=1920, height=1080)
+    uia = UIAContext(
+        app_name="chrome.exe",
+        window_title="HRX Bomber Jacket - Myntra",
+        source_uri="https://www.myntra.com/jackets/hrx/1234/buy",
+        ui_text="Apply coupon MYNTRASAVE",
+    )
+
+    try:
+        payload = extractor.extract(big_frame, uia, ocr_text="Rs 1999")
+    finally:
+        big_frame.wipe()
+
+    assert big_frame.wiped is True
+    assert payload is not None
+    assert payload.screen_type == "shopping"
+    # Case-insensitive entity deduplication
+    assert payload.key_entities == ["HRX", "Bomber Jacket", "Olive Green"]
+
+    assert captured["timeout"] == 25.0
+    assert captured["model"] == "hf.co/ggml-org/SmolVLM2-256M-Video-Instruct-GGUF:Q8_0"
+    assert captured["options"] == {
+        "temperature": 0.2,
+        "repeat_penalty": 1.25,
+        "repeat_last_n": 64,
+        "num_predict": 140,
+        "num_ctx": 1024,
+    }
+    assert "Do NOT transcribe" in captured["messages"][0]["content"]
+    assert "Context:" in captured["messages"][0]["content"]
+
+    img_bytes = captured["messages"][0]["images"][0]
+    assert img_bytes.startswith(b"\xff\xd8")
+    with Image.open(io.BytesIO(img_bytes)) as sent_img:
+        assert max(sent_img.size) == 512
+        assert sent_img.size[0] == 512
+        assert sent_img.size[1] < 512
+
+    # Zero-disk guarantee
+    assert list(tmp_path.rglob("*")) == []
+
+
+def test_latest_frame_vlm_queue_conflation_wipes_stale_and_stops_cleanly() -> None:
+    started_first = threading.Event()
+    release_first = threading.Event()
+    processed_ids: list[str] = []
+    seen_frames: list[CapturedFrame] = []
+
+    class _BlockingExtractor:
+        def extract(self, frame: CapturedFrame, uia: UIAContext, ocr_text: str = "") -> VisionPayload:
+            processed_ids.append(uia.window_title)
+            seen_frames.append(frame)
+            if uia.window_title == "Frame 1":
+                started_first.set()
+                release_first.wait(timeout=3.0)
+            return VisionPayload(
+                screen_type="photo",
+                visual_summary=f"Summary for {uia.window_title}",
+                key_entities=[uia.window_title],
+                privacy_risk="none",
+            )
+
+    queue = LatestFrameVLMQueue(_BlockingExtractor(), db_path=None)
+    try:
+        f1 = _make_frame(10, 1000)
+        f2 = _make_frame(80, 2000)
+        f3 = _make_frame(150, 3000)
+
+        assert queue.submit(
+            capture_id="cap_1",
+            frame=f1,
+            uia=UIAContext(app_name="Photos.exe", window_title="Frame 1"),
+        )
+        assert started_first.wait(timeout=2.0)
+
+        # Submit Frame 2 and Frame 3 while worker is busy on Frame 1 -> Frame 2 must be conflated & wiped
+        assert queue.submit(
+            capture_id="cap_2",
+            frame=f2,
+            uia=UIAContext(app_name="Photos.exe", window_title="Frame 2"),
+        )
+        assert queue.submit(
+            capture_id="cap_3",
+            frame=f3,
+            uia=UIAContext(app_name="Photos.exe", window_title="Frame 3"),
+        )
+        assert queue.dropped_stale_frames == 1
+
+        # Caller wipes original buffers immediately; queue retains independent copies
+        f1.wipe()
+        f2.wipe()
+        f3.wipe()
+
+        release_first.set()
+        assert queue.wait_idle(timeout=3.0) is True
+
+        # Only Frame 1 (already running) and Frame 3 (latest) were processed; Frame 2 was dropped
+        assert processed_ids == ["Frame 1", "Frame 3"]
+        assert queue.processed_count == 2
+        assert all(fr.wiped for fr in seen_frames)
+    finally:
+        queue.stop(timeout=3.0)
+        assert queue.is_running is False
+
+
+def test_selective_vlm_routing_battery_and_cooldown() -> None:
+    cfg = load_config().vlm
+
+    # Skip code editors, terminals, file explorer, and dense browser/PDF text pages
+    for app, title, uri, ui_text, ocr_text in [
+        ("Code.exe", "diagram.py - VS Code", None, "def draw_diagram(): pass", ""),
+        ("windowsterminal.exe", "PowerShell", None, "pytest -v", ""),
+        ("powershell.exe", "Windows PowerShell", None, "git status", ""),
+        ("cmd.exe", "Command Prompt", None, "dir", ""),
+        ("explorer.exe", "D:\\Photos", None, "IMG_001.jpg", ""),
+        (
+            "chrome.exe",
+            "Python 3.14 Documentation",
+            "https://docs.python.org/3/library/sqlite3.html",
+            "SQLite is a C library that provides a lightweight disk-based database " * 3,
+            "",
+        ),
+        (
+            "Acrobat.exe",
+            "research_paper.pdf",
+            "file:///D:/Papers/research_paper.pdf",
+            "",
+            "Abstract: We present a dense purely textual empirical evaluation across benchmarks. " * 4,
+        ),
+    ]:
+        ok, reason = should_run_vlm(
+            UIAContext(app_name=app, window_title=title, source_uri=uri, ui_text=ui_text),
+            ocr_text=ocr_text,
+            config=cfg,
+        )
+        assert ok is False, f"Expected skip for {app} ({title}), got True: {reason}"
+
+    # Trigger on Photos, ScreenSketch, PowerPoint, Spotify, shopping domains, diagrams, and sparse browser/PDF
+    for app, title, uri, ui_text in [
+        ("Photos.exe", "vacation.jpg", "file:///D:/Pictures/vacation.jpg", ""),
+        ("Microsoft.Photos.exe", "IMG_2026.png", None, ""),
+        ("ScreenSketch.exe", "Snipping Tool", None, ""),
+        ("POWERPNT.EXE", "Q4 Roadmap.pptx - Slide 4", "file:///D:/deck.pptx", "Revenue Growth"),
+        ("Spotify.exe", "Barbaad - Spotify", None, "Now playing"),
+        (
+            "chrome.exe",
+            "Roadster Shirt - Myntra",
+            "https://www.myntra.com/shirts/roadster/1234/buy",
+            "Add to bag Rs. 599 " * 10,
+        ),
+        (
+            "chrome.exe",
+            "Running Shoes - Flipkart",
+            "https://www.flipkart.com/shoes/p/itm123",
+            "Buy Now " * 12,
+        ),
+        (
+            "chrome.exe",
+            "Kurta Set - AJIO",
+            "https://www.ajio.com/kurta/p/456",
+            "Size chart " * 12,
+        ),
+        (
+            "chrome.exe",
+            "Wireless Mouse - Amazon",
+            "https://www.amazon.in/dp/B01234",
+            "In stock " * 12,
+        ),
+        (
+            "chrome.exe",
+            "Architecture Flowchart - Excalidraw",
+            "https://excalidraw.com/#room=demo",
+            "Canvas",
+        ),
+        (
+            "chrome.exe",
+            "Interactive Web Canvas",
+            "https://example.com/board",
+            "Zoom 100%",
+        ),
+    ]:
+        ok, reason = should_run_vlm(
+            UIAContext(app_name=app, window_title=title, source_uri=uri, ui_text=ui_text),
+            config=cfg,
+        )
+        assert ok is True, f"Expected VLM trigger for {app} ({title}), got False: {reason}"
+
+    # Battery guardrail (psutil-compatible battery_reader): skips VLM on battery even at 80%
+    power_on_battery = get_power_status(
+        vlm_config=cfg,
+        battery_reader=lambda: SimpleNamespace(percent=80, power_plugged=False),
+    )
+    assert power_on_battery.on_battery is True
+    assert power_on_battery.pause_vlm is True
+
+    # Also verify real psutil.sensors_battery path when battery_reader is omitted
+    import psutil
+
+    prev_sensors_battery = psutil.sensors_battery
+    try:
+        psutil.sensors_battery = lambda: SimpleNamespace(percent=65, power_plugged=False)  # type: ignore[assignment]
+        psutil_power = get_power_status(vlm_config=cfg)
+        assert psutil_power.on_battery is True
+        assert psutil_power.pause_vlm is True
+    finally:
+        psutil.sensors_battery = prev_sensors_battery
+
+    myntra_uia = UIAContext(
+        app_name="chrome.exe",
+        window_title="Myntra Sale",
+        source_uri="https://www.myntra.com/sale",
+        ui_text="Shop now",
+    )
+    ok_bat, _ = should_run_vlm(myntra_uia, power_status=power_on_battery, config=cfg)
+    assert ok_bat is False
+
+    # Per-minute cooldown (vlm_max_calls_per_min = 3)
+    limiter = VLMCooldownTracker(max_calls_per_min=cfg.vlm_max_calls_per_min)
+    t0 = 1000.0
+    assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 1, record_if_allowed=True)[0] is True
+    assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 5, record_if_allowed=True)[0] is True
+    assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 10, record_if_allowed=True)[0] is True
+    # 4th call within 60s must be throttled
+    ok_4th, reason_4th = should_run_vlm(
+        myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 20, record_if_allowed=True
+    )
+    assert ok_4th is False
+    assert "cooldown" in reason_4th.lower()
+    # After 60s window expires from t0+1, slot re-opens
+    assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 62, record_if_allowed=True)[0] is True
+
+
+def test_end_to_end_async_pipeline_enrichment_and_privacy_drop(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    db_path = tmp_path / "async_vlm.sqlite3"
+    conn = init_db(db_path)
+
+    responses: list[dict] = [
+        {
+            "screen_type": "shopping",
+            "visual_summary": "Olive green quilted bomber jacket shown on model with discount badge",
+            "key_entities": ["HRX", "Olive Bomber Jacket", "Myntra"],
+            "privacy_risk": "none",
+        },
+        {
+            "screen_type": "photo",
+            "visual_summary": "Photo of handwritten seed phrase and private recovery key",
+            "key_entities": ["Recovery Key"],
+            "privacy_risk": "high",
+        },
+    ]
+
+    class _FakeClient:
+        def __init__(self, *, timeout: float) -> None:
+            self.timeout = timeout
+
+        def chat(self, *, model, messages, format=None, options=None):
+            payload = responses.pop(0)
+            return {"message": {"content": json.dumps(payload)}}
+
+    fake_ollama = ModuleType("ollama")
+    fake_ollama.Client = _FakeClient  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ollama", fake_ollama)
+
+    cfg = load_config(db_path_override=db_path)
+    cfg.capture.settle_debounce_ms = 0
+
+    class _FrameStub:
+        def __init__(self, val: int) -> None:
+            self.val = val
+
+        def capture_frame(self, timestamp_ms: int | None = None) -> CapturedFrame:
+            return _make_frame(self.val, timestamp_ms or 1000, width=800, height=600)
+
+    class _UIAStub:
+        def __init__(self, ctx: UIAContext) -> None:
+            self.ctx = ctx
+
+        def inspect_foreground(self) -> UIAContext:
+            return self.ctx
+
+    frame_stub = _FrameStub(50)
+    uia_stub = _UIAStub(
+        UIAContext(
+            app_name="chrome.exe",
+            window_title="HRX Jacket - Google Chrome",
+            source_uri="https://www.myntra.com/jackets/hrx/28475910/buy",
+            ui_text="Price Rs 1999 Coupon MYNTRASAVE",
+        )
+    )
+
+    pipeline = IngestionPipeline(
+        conn,
+        config=cfg,
+        frame_provider=frame_stub,
+        uia_provider=uia_stub,
+        power_reader=lambda: SimpleNamespace(percent=95, power_plugged=True),
+        async_vlm=True,
+    )
+    try:
+        # Frame 1: Myntra jacket -> Tier 1/2 saves synchronously, Tier 3 runs async
+        assert pipeline.tick(timestamp_ms=1000).status == "debounced"
+        tick_res = pipeline.tick(timestamp_ms=1100)
+        assert tick_res.status == "indexed"
+        assert tick_res.vlm_queued is True
+        assert tick_res.frame_wiped is True
+        assert tick_res.capture_id is not None
+
+        assert pipeline.vlm_queue is not None
+        assert pipeline.vlm_queue.wait_idle(timeout=5.0) is True
+
+        cap_row = conn.execute(
+            "SELECT structured_json, extraction_route FROM captures WHERE capture_id = ?",
+            (tick_res.capture_id,),
+        ).fetchone()
+        assert cap_row is not None
+        assert "vlm" in cap_row["extraction_route"]
+        parsed_json = json.loads(cap_row["structured_json"])
+        assert parsed_json["screen_type"] == "shopping"
+        assert "Olive green quilted bomber jacket" in parsed_json["visual_summary"]
+        assert parsed_json["key_entities"] == ["HRX", "Olive Bomber Jacket", "Myntra"]
+
+        # Visual summary + entities chunks are inserted and searchable via HybridSearcher
+        chunk_types = {
+            r["chunk_type"]
+            for r in conn.execute(
+                "SELECT chunk_type FROM chunks WHERE capture_id = ?", (tick_res.capture_id,)
+            ).fetchall()
+        }
+        assert {"visual_summary", "entities"}.issubset(chunk_types)
+
+        searcher = HybridSearcher(conn, embedder=pipeline.indexer.embedder)
+        hits = searcher.search("quilted bomber jacket")
+        assert len(hits) == 1
+        assert hits[0].capture.capture_id == tick_res.capture_id
+
+        # Frame 2: Image viewer flagged as privacy_risk='high' by VLM -> purged from SQLite!
+        frame_stub.val = 190
+        uia_stub.ctx = UIAContext(
+            app_name="Photos.exe",
+            window_title="IMG_9999.jpg",
+            ui_text="",
+        )
+        assert pipeline.tick(timestamp_ms=5000).status == "debounced"
+        tick_priv = pipeline.tick(timestamp_ms=5100)
+        assert tick_priv.status == "indexed"
+        assert tick_priv.vlm_queued is True
+        assert pipeline.vlm_queue.wait_idle(timeout=5.0) is True
+
+        remaining = conn.execute(
+            "SELECT COUNT(*) FROM captures WHERE capture_id = ?",
+            (tick_priv.capture_id,),
+        ).fetchone()[0]
+        assert remaining == 0
+
+        stdout = capsys.readouterr().out
+        assert f"[VLM_ENRICHED] capture_id={tick_res.capture_id} screen_type=shopping ms=" in stdout
+        assert f"[VLM_PRIVACY_DROP] capture_id={tick_priv.capture_id}" in stdout
+
+        # CLI stats reports VLM config + VLM Enriched Captures = 1
+        assert cli_main(["--db", str(db_path), "stats"]) == 0
+        stats_out = capsys.readouterr().out
+        assert "VLM Enabled:    True" in stats_out
+        assert "VLM Model:      hf.co/ggml-org/SmolVLM2-256M-Video-Instruct-GGUF:Q8_0" in stats_out
+        assert "VLM Enriched Captures: 1" in stats_out
+        assert "zero-disk verified: True" in stats_out
+    finally:
+        pipeline.stop(timeout=3.0)
+        if pipeline.vlm_queue is not None:
+            assert pipeline.vlm_queue.is_running is False
+        conn.close()
+
+    assert [p for p in tmp_path.rglob("*") if p.suffix.lower() in {".png", ".jpg", ".jpeg"}] == []
+
+
+def test_on_demand_summarize_text_snapshot_caches_into_sqlite(tmp_path, monkeypatch) -> None:
+    db_path = tmp_path / "summary_cache.sqlite3"
+    conn = init_db(db_path)
+
+    ollama_calls: list[dict] = []
+
+    class _FakeClient:
+        def __init__(self, *, timeout: float) -> None:
+            self.timeout = timeout
+
+        def chat(self, *, model, messages, format=None, options=None):
+            ollama_calls.append({"model": model, "prompt": messages[0]["content"]})
+            return {
+                "message": {
+                    "content": "Pytest failed due to a missing SQLite table; resolved right after checking GitHub."
+                }
+            }
+
+    fake_ollama = ModuleType("ollama")
+    fake_ollama.Client = _FakeClient  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ollama", fake_ollama)
+
+    try:
+        tracker = SessionTracker(conn)
+        indexer = CaptureIndexer(conn)
+        t0 = 1_700_000_000_000
+
+        s1 = tracker.get_or_create_session("Spotify.exe", "Barbaad - Spotify", t0 - 60_000)
+        indexer.index_capture(
+            CaptureRecord(
+                capture_id="cap_prev",
+                session_id=s1.session_id,
+                captured_at_ms=t0 - 60_000,
+                app_name="Spotify.exe",
+                window_title="Barbaad - Spotify",
+                extraction_route="uia",
+            ),
+            ui_text="Playing Barbaad",
+            skip_duplicates=False,
+        )
+
+        s2 = tracker.get_or_create_session("WindowsTerminal.exe", "PowerShell", t0)
+        indexer.index_capture(
+            CaptureRecord(
+                capture_id="cap_target",
+                session_id=s2.session_id,
+                captured_at_ms=t0,
+                app_name="WindowsTerminal.exe",
+                window_title="PowerShell - pytest",
+                extraction_route="uia",
+                structured_json=json.dumps({"open_tabs": ["GitHub Issue #42"]}),
+            ),
+            ui_text="OperationalError: no such table: chunks_fts during migration test",
+            skip_duplicates=False,
+        )
+
+        s3 = tracker.get_or_create_session("chrome.exe", "GitHub Issue #42", t0 + 30_000)
+        indexer.index_capture(
+            CaptureRecord(
+                capture_id="cap_next",
+                session_id=s3.session_id,
+                captured_at_ms=t0 + 30_000,
+                app_name="chrome.exe",
+                window_title="SQLite FTS5 Migration Fix - GitHub",
+                source_uri="https://github.com/org/repo/issues/42",
+                extraction_route="uia",
+            ),
+            ui_text="Rebuild chunks_fts after ALTER TABLE",
+            skip_duplicates=False,
+        )
+
+        # Direct helper test
+        direct = summarize_text_snapshot("Error: connection refused", "Previous: Starting server")
+        assert "Pytest failed" in direct
+        assert len(ollama_calls) == 1
+
+        # SpotlightController caches in captures.structured_json["on_demand_summary"]
+        controller = SpotlightController(HybridSearcher(conn, embedder=indexer.embedder))
+        summary_1 = controller.summarize_entry("cap_target")
+        assert "missing SQLite table" in summary_1
+        assert len(ollama_calls) == 2
+        assert "Previous (t-1): Spotify" in ollama_calls[-1]["prompt"]
+        assert "Next (t+1): Chrome" in ollama_calls[-1]["prompt"]
+
+        # Verify SQLite persistence and preservation of existing structured_json keys
+        row = conn.execute(
+            "SELECT structured_json FROM captures WHERE capture_id = 'cap_target'"
+        ).fetchone()
+        assert row is not None
+        stored = json.loads(row["structured_json"])
+        assert stored["on_demand_summary"] == summary_1
+        assert stored["open_tabs"] == ["GitHub Issue #42"]
+
+        # Second call hits SQLite cache without calling Ollama again
+        summary_2 = controller.summarize_entry("cap_target")
+        assert summary_2 == summary_1
+        assert len(ollama_calls) == 2
+
+        # Hydrated SpotlightEntry carries cached on_demand_summary
+        hydrated = controller.fetch_entry_by_id("cap_target")
+        assert hydrated is not None
+        assert hydrated.on_demand_summary == summary_1
+
+        # Exercise SpotlightPopupApp monochrome Summarize button asynchronously without freezing UI
+        import time
+        from ghosttrace.ui.hotkey_bar import SpotlightPopupApp
+
+        indexer.index_capture(
+            CaptureRecord(
+                capture_id="cap_ui_btn",
+                session_id=s2.session_id,
+                captured_at_ms=t0 + 60_000,
+                app_name="WindowsTerminal.exe",
+                window_title="PowerShell - UI Button Test",
+                extraction_route="uia",
+            ),
+            ui_text="TimeoutError while connecting to local endpoint",
+            skip_duplicates=False,
+        )
+        app = SpotlightPopupApp(
+            controller,
+            enable_global_hotkey=False,
+        )
+        try:
+            app._perform_search(reset_window=True)
+            assert app.entries[0].capture_id == "cap_ui_btn"
+            assert app.summarize_btn.cget("text") == "Summarize"
+            assert str(app.summarize_btn.cget("state")) == "normal"
+
+            app._on_summarize()
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                app._drain_summary_results()
+                app.root.update()
+                if app._summarizing_capture_id is None and app.entries[0].on_demand_summary:
+                    break
+                time.sleep(0.01)
+
+            assert app.entries[0].on_demand_summary is not None
+            assert "── AI Summary ──" in app.detail_text.get("1.0", "end")
+            assert str(app.summarize_btn.cget("state")) == "normal"
+            assert app.summarize_btn.cget("text") == "Summarize"
+        finally:
+            app.shutdown()
+    finally:
+        conn.close()

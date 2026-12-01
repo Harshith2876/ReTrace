@@ -18,19 +18,26 @@ from ghosttrace.capture.ram_capture import (
     CapturedFrame,
     FrameProvider,
     MssFrameProvider,
+    clone_frame_for_vlm,
+    frame_from_pil,
 )
+from ghosttrace.capture.vlm_queue import LatestFrameVLMQueue, VLMWorkItem
 
 __all__ = [
     "CapturedFrame",
     "DebouncerDecision",
     "FrameProvider",
+    "LatestFrameVLMQueue",
     "MediaFilterResult",
     "MssFrameProvider",
     "PowerStatus",
     "SettleDebouncer",
+    "VLMWorkItem",
+    "clone_frame_for_vlm",
     "compute_dhash",
     "compute_phash",
     "evaluate_media_filter",
+    "frame_from_pil",
     "get_power_status",
     "hamming_distance",
     "is_fullscreen_window",

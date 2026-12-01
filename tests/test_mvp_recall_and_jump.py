@@ -90,7 +90,13 @@ def test_default_vlm_disabled_and_allowed_apps_filtering(tmp_path) -> None:
     conn = init_db(db_path)
     try:
         cfg = load_config(db_path_override=db_path)
-        assert cfg.vlm.vlm_enabled is False
+        assert cfg.vlm.vlm_enabled is True
+        assert cfg.vlm.vlm_model == "hf.co/ggml-org/SmolVLM2-256M-Video-Instruct-GGUF:Q8_0"
+        assert cfg.vlm.vlm_max_dim == 512
+        assert cfg.vlm.vlm_max_calls_per_min == 3
+        assert cfg.vlm.vlm_timeout_sec == 25.0
+        assert cfg.vlm.vlm_pause_on_battery is True
+        cfg.vlm.vlm_enabled = False
         assert cfg.recall.hotkey == "alt+space"
         assert cfg.recall.top_k == 5
         assert cfg.recall.expand_neighbors is True

@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS chunks (
     capture_id TEXT NOT NULL,
     session_id TEXT NOT NULL,
     chunk_type TEXT NOT NULL CHECK (
-        chunk_type IN ('visual_summary', 'ui_text', 'ocr_text', 'topic', 'open_tabs')
+        chunk_type IN ('visual_summary', 'entities', 'ui_text', 'ocr_text', 'topic', 'open_tabs')
     ),
     chunk_index INTEGER NOT NULL DEFAULT 0,
     content_text TEXT NOT NULL,
@@ -108,19 +108,20 @@ def connect_db(db_path: str | Path) -> sqlite3.Connection:
 
     conn = sqlite3.connect(db_str)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 5000;")
     conn.execute("PRAGMA journal_mode = WAL;")
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
 
 def _migrate_chunks_check_constraint(conn: sqlite3.Connection) -> None:
-    """Upgrade legacy ``chunks`` table CHECK constraint to allow ``'open_tabs'``."""
+    """Upgrade legacy ``chunks`` table CHECK constraint to allow ``'open_tabs'`` and ``'entities'``."""
     row = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chunks'"
     ).fetchone()
     if row is None or not row["sql"]:
         return
-    if "'open_tabs'" in row["sql"]:
+    if "'open_tabs'" in row["sql"] and "'entities'" in row["sql"]:
         return
 
     conn.execute("PRAGMA foreign_keys = OFF;")
@@ -137,7 +138,7 @@ def _migrate_chunks_check_constraint(conn: sqlite3.Connection) -> None:
                     capture_id TEXT NOT NULL,
                     session_id TEXT NOT NULL,
                     chunk_type TEXT NOT NULL CHECK (
-                        chunk_type IN ('visual_summary', 'ui_text', 'ocr_text', 'topic', 'open_tabs')
+                        chunk_type IN ('visual_summary', 'entities', 'ui_text', 'ocr_text', 'topic', 'open_tabs')
                     ),
                     chunk_index INTEGER NOT NULL DEFAULT 0,
                     content_text TEXT NOT NULL,
