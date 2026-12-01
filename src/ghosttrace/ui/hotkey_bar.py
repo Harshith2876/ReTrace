@@ -39,7 +39,11 @@ from ghosttrace.recall.temporal_search import (
 )
 from ghosttrace.schemas import CaptureRecord
 from ghosttrace.storage.db import list_timeline_cursor
-from ghosttrace.storage.indexer import get_capture_on_demand_summary, save_capture_on_demand_summary
+from ghosttrace.storage.indexer import (
+    format_product_meta_line,
+    get_capture_on_demand_summary,
+    save_capture_on_demand_summary,
+)
 
 # Win32 RegisterHotKey constants
 MOD_ALT = 0x0001
@@ -345,6 +349,7 @@ class SpotlightEntry(BaseModel):
     source_uri: str | None = None
     full_text: str = ""
     open_tabs: list[str] = Field(default_factory=list)
+    product_meta: dict[str, str] = Field(default_factory=dict)
     visual_summary: str | None = None
     key_entities: list[str] = Field(default_factory=list)
     screen_type: str | None = None
@@ -460,6 +465,16 @@ def format_hit_to_entry(hit: SearchHit, *, full_text: str | None = None) -> Spot
     on_demand_summary = (
         str(raw_ods).strip() if isinstance(raw_ods, str) and raw_ods.strip() else None
     )
+    raw_pm = meta.get("product_meta")
+    product_meta = (
+        {
+            str(k): str(v)
+            for k, v in raw_pm.items()
+            if isinstance(k, str) and v is not None and str(v).strip()
+        }
+        if isinstance(raw_pm, dict)
+        else {}
+    )
 
     return SpotlightEntry(
         capture_id=cap.capture_id,
@@ -479,6 +494,7 @@ def format_hit_to_entry(hit: SearchHit, *, full_text: str | None = None) -> Spot
         source_uri=cap.source_uri,
         full_text=resolved_full_text,
         open_tabs=open_tabs,
+        product_meta=product_meta,
         visual_summary=visual_summary,
         key_entities=key_entities,
         screen_type=screen_type,
@@ -1088,10 +1104,15 @@ class SpotlightController:
             return "", ""
 
         full_text = self._fetch_capture_full_text(capture_id)
+        meta = _parse_structured_metadata(cap.structured_json)
+        price_line = format_product_meta_line(
+            meta.get("product_meta") if isinstance(meta.get("product_meta"), dict) else None
+        )
         header = f"App: {friendly_app_name(cap.app_name)} | Window: {cap.window_title}"
         if cap.source_uri:
             header += f" | Source: {cap.source_uri}"
-        snapshot_text = f"{header}\n{full_text}".strip() if full_text else header
+        body_parts = [p for p in (header, price_line, full_text) if p]
+        snapshot_text = "\n".join(body_parts).strip()
 
         prev_cap = self._fetch_capture_row(cap.prev_capture_id)
         next_cap = self._fetch_capture_row(cap.next_capture_id)
@@ -1281,6 +1302,7 @@ class SpotlightPopupApp:
         self._stop_requested = False
         self._destroyed = False
         self._summarizing_capture_id: str | None = None
+        self._force_next_summarize: bool = False
         self._summary_results: queue.SimpleQueue[tuple[str, str, str | None]] = queue.SimpleQueue()
         self._heartbeat_id: str | None = None
         self._search_after_id: str | None = None
@@ -1636,6 +1658,7 @@ class SpotlightPopupApp:
             state="disabled",
         )
         self.summarize_btn.pack(side="left", padx=(8, 0))
+        self.summarize_btn.bind("<Shift-Button-1>", self._on_summarize_shift_press)
 
         self.reveal_btn = tk.Button(
             self.action_row,
@@ -2669,6 +2692,9 @@ class SpotlightPopupApp:
             self.summarize_btn.configure(text="Summarize", state="normal")
 
         sections: list[str] = []
+        price_line = format_product_meta_line(entry.product_meta)
+        if price_line:
+            sections.append(price_line)
         if entry.on_demand_summary:
             sections.append(f"── AI Summary ──\n{entry.on_demand_summary}")
         base_body = entry.full_text or entry.snippet
@@ -2704,18 +2730,29 @@ class SpotlightPopupApp:
             )
         )
 
-    def _on_summarize(self) -> None:
+    def _on_summarize_shift_press(self, _event: Any = None) -> None:
+        self._force_next_summarize = True
+
+    def _on_summarize(self, *, force_refresh: bool = False) -> None:
+        force = force_refresh or self._force_next_summarize
+        self._force_next_summarize = False
+
         entry = self._current_action_entry()
         if entry is None:
             return
         capture_id = entry.capture_id
 
-        cached = self.controller.get_cached_summary(capture_id)
-        if cached:
-            entry.on_demand_summary = cached
-            self._update_details_panel(entry, is_scrubbed=(self._scrubbed_from_idx is not None))
-            self.status_lbl.configure(text="Loaded cached summary.")
-            return
+        if not force:
+            cached = self.controller.get_cached_summary(capture_id)
+            if cached:
+                entry.on_demand_summary = cached
+                self._update_details_panel(
+                    entry, is_scrubbed=(self._scrubbed_from_idx is not None)
+                )
+                self.status_lbl.configure(
+                    text="Loaded cached summary (Shift+Click Summarize to regenerate)."
+                )
+                return
 
         if self._summarizing_capture_id == capture_id:
             return
@@ -2725,9 +2762,10 @@ class SpotlightPopupApp:
             self.status_lbl.configure(text="No preserved text available to summarize.")
             return
 
+        model_label = self.controller.vlm_config.resolved_summary_model
         self._summarizing_capture_id = capture_id
         self.summarize_btn.configure(text="Summarizing...", state="disabled")
-        self.status_lbl.configure(text="Summarizing memory locally with SmolVLM2...")
+        self.status_lbl.configure(text=f"Summarizing memory locally with {model_label}...")
 
         def _worker() -> None:
             summary_out = ""
@@ -2735,7 +2773,7 @@ class SpotlightPopupApp:
             try:
                 summary_out = self.controller.run_summarizer(snapshot_text, neighbor_ctx)
                 if not summary_out:
-                    err_msg = "Summary unavailable — check local Ollama & SmolVLM2."
+                    err_msg = f"Summary unavailable — check local Ollama ({model_label})."
             except Exception as exc:
                 err_msg = f"Summary failed: {exc}"
             if not self._destroyed:

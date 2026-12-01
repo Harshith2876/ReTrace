@@ -121,6 +121,7 @@ class VLMConfig(BaseModel):
 
     vlm_enabled: bool = True
     vlm_model: str = "hf.co/ggml-org/SmolVLM2-256M-Video-Instruct-GGUF:Q8_0"
+    summary_model: str | None = "qwen2.5:0.5b"
     vlm_max_dim: int = 512
     vlm_max_calls_per_min: int = 3
     vlm_timeout_sec: float = 25.0
@@ -204,6 +205,12 @@ class VLMConfig(BaseModel):
         if "pause_on_low_battery" in copied and "vlm_pause_on_battery" not in copied:
             copied["vlm_pause_on_battery"] = copied.pop("pause_on_low_battery")
         return copied
+
+    @property
+    def resolved_summary_model(self) -> str:
+        if self.summary_model and self.summary_model.strip():
+            return self.summary_model.strip()
+        return self.vlm_model
 
     @property
     def model_name(self) -> str:

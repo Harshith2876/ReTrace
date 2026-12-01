@@ -427,3 +427,95 @@ def test_browser_uia_separates_document_and_open_tabs_and_ranks_primary_above_ta
         assert hits[0].rrf_score > hits[1].rrf_score
     finally:
         conn.close()
+
+
+def test_split_pane_chat_ocr_crop_and_sticky_navbar_cleaning() -> None:
+    from ghosttrace.extractors.ocr_router import crop_frame_for_ocr
+    from ghosttrace.extractors.uia_windows import clean_ui_text_lines
+
+    # Construct 1200x900 split-pane chat frame:
+    # - left 33% (x < 396) is red (unrelated sidebar chats)
+    # - top 60px (y < 60) is green (title/search header)
+    # - right active chat pane (x >= 396, y >= 60) is blue
+    arr = np.zeros((900, 1200, 3), dtype=np.uint8)
+    arr[:, :, 2] = 255
+    arr[:, :396, :] = [255, 0, 0]
+    arr[:60, :, :] = [0, 255, 0]
+
+    for chat_app, chat_title in (
+        ("whatsapp.root.exe", "WhatsApp"),
+        ("WhatsApp.exe", "WhatsApp"),
+        ("Discord.exe", "#general - Discord"),
+        ("Slack.exe", "Slack | engineering"),
+    ):
+        frame = CapturedFrame(rgb_array=arr.copy(), width=1200, height=900, captured_at_ms=1000)
+        try:
+            uia = UIAContext(app_name=chat_app, window_title=chat_title, ui_text="")
+            cropped = crop_frame_for_ocr(frame, uia)
+            try:
+                assert cropped is not frame
+                assert cropped.width == 1200 - int(1200 * 0.33)
+                assert cropped.height == 900 - 60
+                assert cropped.rgb_array is not None
+                # Zero sidebar red or header green pixels in cropped OCR frame
+                assert int(cropped.rgb_array[:, :, 0].max()) == 0
+                assert int(cropped.rgb_array[:, :, 1].max()) == 0
+                assert int(cropped.rgb_array[:, :, 2].min()) == 255
+            finally:
+                cropped.wipe()
+        finally:
+            frame.wipe()
+
+    # Verify sticky e-commerce navbar & OCR icon artifacts are stripped in both OCR and UIA
+    noisy_ocr = "\n".join(
+        [
+            "MEN WOMEN KIDS HOME BEAUTY GENZ NEW STUDIO Q Search for products, brands and more Profile Wishlist Bag",
+            "I-IOPI",
+            "v'/",
+            "00.",
+            "ENG x",
+            "Roadster Men Olive Pure Cotton Casual Shirt",
+            "₹1199 MRP ₹2799 (57% OFF)",
+            "Apply coupon MYNTRASAVE",
+        ]
+    )
+
+    class _NoisyOCR:
+        def recognize(self, _frame: CapturedFrame) -> str:
+            return noisy_ocr
+
+    myntra_frame = _make_solid_frame(50, 2000)
+    try:
+        cleaned_ocr, ran, _ = run_conditional_ocr(
+            myntra_frame,
+            UIAContext(
+                app_name="chrome.exe",
+                window_title="Roadster Shirt - Myntra",
+                source_uri="https://www.myntra.com/shirts/roadster/1234/buy",
+                ui_text="",
+            ),
+            provider=_NoisyOCR(),
+        )
+        assert ran is True
+        assert "MEN WOMEN KIDS" not in cleaned_ocr
+        assert "Profile Wishlist Bag" not in cleaned_ocr
+        assert "I-IOPI" not in cleaned_ocr
+        assert "v'/" not in cleaned_ocr
+        assert "00." not in cleaned_ocr
+        assert "ENG x" not in cleaned_ocr
+        assert "Roadster Men Olive Pure Cotton Casual Shirt" in cleaned_ocr
+        assert "₹1199 MRP ₹2799 (57% OFF)" in cleaned_ocr
+        assert "Apply coupon MYNTRASAVE" in cleaned_ocr
+    finally:
+        myntra_frame.wipe()
+
+    cleaned_uia = clean_ui_text_lines(
+        [
+            "MEN WOMEN KIDS HOME BEAUTY GENZ NEW STUDIO",
+            "Q Search for products, brands and more",
+            "Profile Wishlist Bag",
+            "I-IOPI v'/ 00. ENG x Roadster Men Olive Shirt ₹1199",
+        ],
+        is_browser=True,
+    )
+    assert cleaned_uia == "Roadster Men Olive Shirt ₹1199"

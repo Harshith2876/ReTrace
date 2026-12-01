@@ -36,7 +36,13 @@ from ghosttrace.extractors.vlm_runner import (
 )
 from ghosttrace.privacy.privacy_gate import evaluate_privacy
 from ghosttrace.schemas import CaptureRecord
-from ghosttrace.storage.indexer import CaptureIndexer, TextEmbedder
+from ghosttrace.storage.indexer import (
+    CaptureIndexer,
+    TextEmbedder,
+    extract_shopping_product_meta,
+    get_latest_product_meta_for_uri,
+    is_shopping_domain,
+)
 from ghosttrace.storage.session_tracker import SessionTracker
 
 TickStatus = Literal[
@@ -434,6 +440,17 @@ class IngestionPipeline:
                 )
             if uia.open_tabs:
                 structured_payload["open_tabs"] = list(uia.open_tabs)
+            if is_shopping_domain(resolved_source_uri):
+                product_meta = extract_shopping_product_meta(
+                    "\n".join(p for p in (uia.window_title, uia.ui_text, ocr_text) if p),
+                    resolved_source_uri,
+                )
+                inherited_meta = get_latest_product_meta_for_uri(self.conn, resolved_source_uri)
+                for field in ("price", "mrp", "discount", "coupon"):
+                    if not product_meta.get(field) and inherited_meta.get(field):
+                        product_meta[field] = inherited_meta[field]
+                if product_meta:
+                    structured_payload["product_meta"] = product_meta
             structured_json = (
                 json.dumps(structured_payload, ensure_ascii=False, separators=(",", ":"))
                 if structured_payload

@@ -7,7 +7,7 @@ from typing import Protocol
 
 from ghosttrace.capture.ram_capture import CapturedFrame
 from ghosttrace.config import ExtractionConfig, load_config
-from ghosttrace.extractors.uia_windows import UIAContext
+from ghosttrace.extractors.uia_windows import UIAContext, strip_sticky_navbar_and_ocr_noise
 
 
 class OCRProvider(Protocol):
@@ -57,7 +57,64 @@ class WinOCRProvider:
 
 
 _BROWSER_APPS = frozenset({"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe"})
+_SPLIT_PANE_CHAT_APPS = frozenset(
+    {"whatsapp.root.exe", "whatsapp.exe", "discord.exe", "slack.exe"}
+)
+_SPLIT_PANE_CHAT_TITLE_CUES = ("whatsapp", "discord", "slack")
 _BROWSER_MIN_UIA_CHARS = 150
+
+
+def _is_split_pane_chat(uia: UIAContext) -> bool:
+    app_lower = uia.app_name.strip().lower()
+    if app_lower in _SPLIT_PANE_CHAT_APPS:
+        return True
+    if app_lower in {"applicationframehost.exe", "unknown"}:
+        title_lower = uia.window_title.strip().lower()
+        return any(cue in title_lower for cue in _SPLIT_PANE_CHAT_TITLE_CUES)
+    return False
+
+
+def crop_split_pane_chat_for_ocr(frame: CapturedFrame, uia: UIAContext) -> CapturedFrame | None:
+    """Crop off left ~33% sidebar and top ~60px header bar for split-pane chat apps in RAM."""
+    if frame.wiped or frame.rgb_array is None or not _is_split_pane_chat(uia):
+        return None
+    arr = frame.rgb_array
+    h, w = arr.shape[:2]
+    if w < 180 or h < 120:
+        return None
+
+    wx1, wy1, wx2, wy2 = 0, 0, w, h
+    if uia.window_bounds is not None:
+        left, top, right, bottom = uia.window_bounds
+        cx1 = max(0, min(w - 1, left))
+        cy1 = max(0, min(h - 1, top))
+        cx2 = max(cx1 + 1, min(w, right))
+        cy2 = max(cy1 + 1, min(h, bottom))
+        if (cx2 - cx1) >= 180 and (cy2 - cy1) >= 120:
+            wx1, wy1, wx2, wy2 = cx1, cy1, cx2, cy2
+
+    win_w = wx2 - wx1
+    win_h = wy2 - wy1
+    x1 = wx1 + int(win_w * 0.33)
+    y1 = wy1 + min(60, win_h // 6)
+    if (wx2 - x1) < 80 or (wy2 - y1) < 60:
+        return None
+
+    return CapturedFrame(
+        rgb_array=arr[y1:wy2, x1:wx2].copy(),
+        width=wx2 - x1,
+        height=wy2 - y1,
+        captured_at_ms=frame.captured_at_ms,
+        monitor_index=frame.monitor_index,
+    )
+
+
+def crop_frame_for_ocr(frame: CapturedFrame, uia: UIAContext) -> CapturedFrame:
+    """Apply chat split-pane cropping or browser document cropping strictly in RAM."""
+    chat_crop = crop_split_pane_chat_for_ocr(frame, uia)
+    if chat_crop is not None:
+        return chat_crop
+    return crop_browser_frame_for_ocr(frame, uia)
 
 
 def crop_browser_frame_for_ocr(frame: CapturedFrame, uia: UIAContext) -> CapturedFrame:
@@ -140,10 +197,11 @@ def run_conditional_ocr(
         return "", False, reason
 
     ocr = provider if provider is not None else WinOCRProvider()
-    target_frame = crop_browser_frame_for_ocr(frame, uia)
+    target_frame = crop_frame_for_ocr(frame, uia)
     try:
-        text = ocr.recognize(target_frame).strip()
-        return text, True, reason
+        raw_text = ocr.recognize(target_frame).strip()
+        cleaned_text = strip_sticky_navbar_and_ocr_noise(raw_text)
+        return cleaned_text, True, reason
     finally:
         if target_frame is not frame:
             target_frame.wipe()

@@ -83,6 +83,7 @@ ocr_force_title_keywords = [
 # Set OLLAMA_MODELS (e.g. D:\Models\ollama) if storing Ollama weights on Drive D.
 vlm_enabled = true
 vlm_model = "hf.co/ggml-org/SmolVLM2-256M-Video-Instruct-GGUF:Q8_0"
+summary_model = "qwen2.5:0.5b"
 vlm_max_dim = 512
 vlm_max_calls_per_min = 3
 vlm_timeout_sec = 25.0

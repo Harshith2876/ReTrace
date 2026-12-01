@@ -52,6 +52,44 @@ _TASKBAR_NOISE_RE = re.compile(
     r"|\b\d{1,2}:\d{2}\s*(?:AM|PM)\s+\d{1,2}/\d{1,2}/\d{2,4}\b",
     re.IGNORECASE,
 )
+_STICKY_NAVBAR_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"(?i)\bMEN\s+WOMEN\s+KIDS(?:\s+HOME)?(?:\s+BEAUTY)?(?:\s+GENZ)?(?:\s+NEW)?(?:\s+STUDIO)?\b"
+    ),
+    re.compile(r"(?i)(?:\bQ\s+)?Search\s+for\s+products,\s*brands\s+and\s+more\b"),
+    re.compile(r"(?i)\bProfile\s+Wishlist\s+Bag\b"),
+    re.compile(r"(?i)\bDelivering\s+to\s+[^\n|]{2,40}\s+Update\s+location\b"),
+    re.compile(r"(?i)\bAll\s+Fresh\s+MX\s+Player\s+Sell\s+Bestsellers\s+Today'?s\s+Deals\b"),
+    re.compile(r"(?i)\bReturns\s*&\s*Orders\b"),
+    re.compile(r"(?i)\bBecome\s+a\s+Seller\s+More\s+Cart\b"),
+)
+_OCR_ICON_ARTIFACT_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bI-IOPI\b"),
+    re.compile(r"(?<!\S)v'/(?!\S)"),
+    re.compile(r"(?<!\S)00\.(?!\S)"),
+    re.compile(r"(?i)\bENG\s*[x×]\b"),
+)
+_STANDALONE_NAV_AND_ICON_NOISE = frozenset(
+    {
+        "men",
+        "women",
+        "kids",
+        "home",
+        "beauty",
+        "genz",
+        "new",
+        "studio",
+        "profile",
+        "wishlist",
+        "bag",
+        "search for products, brands and more",
+        "q search for products, brands and more",
+        "i-iopi",
+        "v'/",
+        "00.",
+        "eng x",
+    }
+)
 _BROWSER_CHROME_NOISE = frozenset(
     {
         "new tab",
@@ -238,6 +276,40 @@ _VSCODE_MENU_NOISE = frozenset(
 _IDE_APPS = frozenset({"code.exe", "cursor.exe", "vscodium.exe"})
 
 
+def _clean_line_noise(raw: str) -> str:
+    """Strip taskbar timestamps, sticky shopping navbar blocks, and OCR icon artifacts."""
+    line = _TASKBAR_NOISE_RE.sub("", raw)
+    for pat in _STICKY_NAVBAR_PATTERNS:
+        line = pat.sub(" ", line)
+    for pat in _OCR_ICON_ARTIFACT_PATTERNS:
+        line = pat.sub(" ", line)
+    return " ".join(line.split()).strip()
+
+
+def strip_sticky_navbar_and_ocr_noise(text: str, *, max_chars: int = 5500) -> str:
+    """Sanitize raw OCR/UIA text by dropping sticky shopping headers and icon artifacts."""
+    if not text or not text.strip():
+        return ""
+    cleaned_lines: list[str] = []
+    seen: set[str] = set()
+    total_chars = 0
+    for raw in text.splitlines():
+        line = _clean_line_noise(raw)
+        if not line or _is_body_noise_line(line):
+            continue
+        lower = line.lower()
+        if lower in _STANDALONE_NAV_AND_ICON_NOISE:
+            continue
+        if lower in seen:
+            continue
+        if total_chars + len(line) + 1 > max_chars:
+            break
+        seen.add(lower)
+        cleaned_lines.append(line)
+        total_chars += len(line) + 1
+    return "\n".join(cleaned_lines)
+
+
 def clean_ui_text_lines(
     lines: list[str],
     *,
@@ -258,11 +330,12 @@ def clean_ui_text_lines(
     seen: set[str] = set()
     total_chars = 0
     for raw in lines:
-        line = _TASKBAR_NOISE_RE.sub("", raw).strip()
-        line = " ".join(line.split())
+        line = _clean_line_noise(raw)
         if not line or _is_body_noise_line(line):
             continue
         lower = line.lower()
+        if lower in _STANDALONE_NAV_AND_ICON_NOISE:
+            continue
         if is_browser:
             if lower in _BROWSER_CHROME_NOISE:
                 continue

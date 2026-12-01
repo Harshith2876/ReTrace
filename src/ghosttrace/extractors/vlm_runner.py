@@ -47,6 +47,14 @@ VLM_DEFAULT_OPTIONS: dict[str, Any] = {
     "num_ctx": 1024,
 }
 
+SUMMARY_DEFAULT_OPTIONS: dict[str, Any] = {
+    "temperature": 0.0,
+    "repeat_penalty": 1.15,
+    "repeat_last_n": 64,
+    "num_predict": 120,
+    "num_ctx": 1024,
+}
+
 _BUILTIN_VISUAL_APPS: frozenset[str] = frozenset(
     {
         "photos.exe",
@@ -324,9 +332,11 @@ def summarize_text_snapshot(
     clipped_text = cleaned_text[:1800]
     clipped_neighbor = (neighbor_context or "").strip()[:500]
     prompt = (
-        "Summarize this captured screen snapshot concisely in 2-3 clear sentences. "
-        "Highlight the core topic, terminal error/root cause, decision, or outcome.\n\n"
-        f"Snapshot text:\n{clipped_text}"
+        "Summarize ONLY the facts explicitly written in the screen text below in 2-3 short, factual bullet points. "
+        "Include exact product names, prices/MRP, specs, error names, or chat topics "
+        "(including Telugu/Hindi/English mixed chat). "
+        "Never invent meetings, roles, or facts not written in the text.\n\n"
+        f"Screen text:\n{clipped_text}"
     )
     if clipped_neighbor:
         prompt += f"\n\nAdjacent timeline context:\n{clipped_neighbor}"
@@ -334,10 +344,10 @@ def summarize_text_snapshot(
     try:
         response = _call_ollama_chat(
             ollama,
-            model=cfg.vlm_model,
+            model=cfg.resolved_summary_model,
             messages=[{"role": "user", "content": prompt}],
             format=None,
-            options=dict(VLM_DEFAULT_OPTIONS),
+            options=dict(SUMMARY_DEFAULT_OPTIONS),
             timeout_sec=float(cfg.vlm_timeout_sec),
         )
         return _extract_message_content(response).strip()

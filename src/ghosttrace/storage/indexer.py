@@ -11,6 +11,7 @@ import struct
 import threading
 import uuid
 from typing import Any, Protocol, Sequence
+from urllib.parse import urlparse
 
 from pydantic import BaseModel
 
@@ -224,6 +225,125 @@ def split_text_into_chunks(text: str, max_chars: int) -> list[str]:
     return chunks
 
 
+_SHOPPING_DOMAIN_FRAGMENTS = ("myntra.com", "amazon.", "flipkart.com", "ajio.com")
+_MRP_RE = re.compile(
+    r"(?i)\bM\.?R\.?P\.?\s*:?\s*(₹|Rs\.?|INR|\$)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\b"
+)
+_EXPLICIT_PRICE_RE = re.compile(
+    r"(?i)(?:best\s+price|deal\s+price|offer\s+price|selling\s+price|price)\s*:?\s*(₹|Rs\.?|INR|\$)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\b"
+)
+_CURRENCY_AMOUNT_RE = re.compile(
+    r"(?i)(₹|Rs\.?|INR|\$)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\b"
+)
+_DISCOUNT_RE = re.compile(
+    r"(?i)(?:\b(\d{1,2})\s*%\s*OFF\b|\(\s*-\s*(\d{1,2})\s*%\s*\))"
+)
+_COUPON_RE = re.compile(
+    r"(?i)\b(?:apply\s+coupon|coupon(?:\s+code)?|promo(?:\s+code)?|use\s+code|with\s+code)\b\s*[:\-]?\s*([A-Z0-9][A-Z0-9_-]{3,19})\b"
+)
+
+
+def is_shopping_domain(source_uri: str | None) -> bool:
+    """Return True if ``source_uri`` belongs to a supported e-commerce domain."""
+    if not source_uri or not source_uri.strip():
+        return False
+    raw = source_uri.strip().lower()
+    parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+    host = (parsed.hostname or "").lower()
+    return any(dom in host for dom in _SHOPPING_DOMAIN_FRAGMENTS)
+
+
+def _format_currency_value(currency: str | None, amount: str) -> str:
+    curr = (currency or "₹").strip()
+    if curr == "₹":
+        return f"₹{amount}"
+    if curr == "$":
+        return f"${amount}"
+    if curr.lower() in {"rs", "rs.", "inr"}:
+        return f"Rs. {amount}"
+    return f"{curr}{amount}"
+
+
+def extract_shopping_product_meta(text: str, source_uri: str | None) -> dict[str, str]:
+    """Deterministically extract ``price``, ``mrp``, ``discount``, and ``coupon`` (<1 ms)."""
+    if not is_shopping_domain(source_uri) or not text or not text.strip():
+        return {}
+
+    meta: dict[str, str] = {}
+
+    mrp_match = _MRP_RE.search(text)
+    if mrp_match:
+        meta["mrp"] = _format_currency_value(mrp_match.group(1), mrp_match.group(2))
+
+    # Mask MRP spans before scanning for selling price so MRP isn't double-counted.
+    masked_text = _MRP_RE.sub(" ", text)
+    price_match = _EXPLICIT_PRICE_RE.search(masked_text) or _CURRENCY_AMOUNT_RE.search(masked_text)
+    if price_match:
+        meta["price"] = _format_currency_value(price_match.group(1), price_match.group(2))
+
+    disc_match = _DISCOUNT_RE.search(text)
+    if disc_match:
+        pct = disc_match.group(1) or disc_match.group(2)
+        if pct:
+            meta["discount"] = f"{pct}% OFF"
+
+    for coupon_match in _COUPON_RE.finditer(text):
+        code = coupon_match.group(1).strip()
+        if code == code.upper() and any(ch.isalpha() for ch in code):
+            meta["coupon"] = code
+            break
+
+    return meta
+
+
+def format_product_meta_line(product_meta: dict[str, Any] | None) -> str:
+    """Format a compact ``[Price: ... | MRP: ... | Discount: ...]`` header line."""
+    if not isinstance(product_meta, dict):
+        return ""
+    if not any(str(product_meta.get(k) or "").strip() for k in ("price", "mrp", "discount")):
+        return ""
+    parts: list[str] = []
+    if str(product_meta.get("price") or "").strip():
+        parts.append(f"Price: {str(product_meta['price']).strip()}")
+    if str(product_meta.get("mrp") or "").strip():
+        parts.append(f"MRP: {str(product_meta['mrp']).strip()}")
+    if str(product_meta.get("discount") or "").strip():
+        parts.append(f"Discount: {str(product_meta['discount']).strip()}")
+    if str(product_meta.get("coupon") or "").strip():
+        parts.append(f"Coupon: {str(product_meta['coupon']).strip()}")
+    return "[" + " | ".join(parts) + "]" if parts else ""
+
+
+def get_latest_product_meta_for_uri(conn: sqlite3.Connection, source_uri: str | None) -> dict[str, str]:
+    """Fetch most recent ``product_meta`` fields recorded for the exact same ``source_uri``."""
+    if not source_uri or not source_uri.strip():
+        return {}
+    rows = conn.execute(
+        """
+        SELECT structured_json
+        FROM captures
+        WHERE is_deleted = 0
+          AND source_uri = ?
+          AND structured_json IS NOT NULL
+        ORDER BY captured_at_ms DESC, rowid DESC
+        LIMIT 10
+        """,
+        (source_uri.strip(),),
+    ).fetchall()
+    for row in rows:
+        try:
+            parsed = json.loads(row["structured_json"])
+        except Exception:
+            continue
+        if isinstance(parsed, dict) and isinstance(parsed.get("product_meta"), dict):
+            return {
+                str(k): str(v)
+                for k, v in parsed["product_meta"].items()
+                if isinstance(k, str) and v is not None and str(v).strip()
+            }
+    return {}
+
+
 class IndexResult(BaseModel):
     """Outcome of indexing a capture and its child chunks."""
 
@@ -338,6 +458,48 @@ class CaptureIndexer:
             linked_capture = linked_capture.model_copy(
                 update={"prev_capture_id": prev_row["capture_id"]}
             )
+
+        if is_shopping_domain(linked_capture.source_uri):
+            existing_struct: dict[str, Any] = {}
+            if linked_capture.structured_json:
+                try:
+                    parsed_struct = json.loads(linked_capture.structured_json)
+                    if isinstance(parsed_struct, dict):
+                        existing_struct = parsed_struct
+                except Exception:
+                    existing_struct = {}
+
+            current_pm = (
+                dict(existing_struct.get("product_meta", {}))
+                if isinstance(existing_struct.get("product_meta"), dict)
+                else {}
+            )
+            extracted_pm = extract_shopping_product_meta(
+                "\n".join(
+                    part
+                    for part in (linked_capture.window_title, ui_text, ocr_text)
+                    if part and part.strip()
+                ),
+                linked_capture.source_uri,
+            )
+            for k, v in extracted_pm.items():
+                if not current_pm.get(k):
+                    current_pm[k] = v
+
+            inherited_pm = get_latest_product_meta_for_uri(self.conn, linked_capture.source_uri)
+            for k in ("price", "mrp", "discount", "coupon"):
+                if not current_pm.get(k) and inherited_pm.get(k):
+                    current_pm[k] = inherited_pm[k]
+
+            if current_pm:
+                existing_struct["product_meta"] = current_pm
+                linked_capture = linked_capture.model_copy(
+                    update={
+                        "structured_json": json.dumps(
+                            existing_struct, ensure_ascii=False, separators=(",", ":")
+                        )
+                    }
+                )
 
         effective_topic = topic if topic is not None else linked_capture.session_topic_snap
         open_tabs_text = (

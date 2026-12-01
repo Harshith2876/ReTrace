@@ -466,10 +466,21 @@ def test_on_demand_summarize_text_snapshot_caches_into_sqlite(tmp_path, monkeypa
             self.timeout = timeout
 
         def chat(self, *, model, messages, format=None, options=None):
-            ollama_calls.append({"model": model, "prompt": messages[0]["content"]})
+            ollama_calls.append(
+                {
+                    "model": model,
+                    "prompt": messages[0]["content"],
+                    "options": options,
+                }
+            )
+            idx = len(ollama_calls)
             return {
                 "message": {
-                    "content": "Pytest failed due to a missing SQLite table; resolved right after checking GitHub."
+                    "content": (
+                        "• Regenerated summary: TimeoutError on local endpoint."
+                        if idx >= 4
+                        else "Pytest failed due to a missing SQLite table; resolved right after checking GitHub."
+                    )
                 }
             }
 
@@ -526,10 +537,20 @@ def test_on_demand_summarize_text_snapshot_caches_into_sqlite(tmp_path, monkeypa
             skip_duplicates=False,
         )
 
-        # Direct helper test
+        # Direct helper test verifies qwen2.5:0.5b, temp=0.0, grounded prompt, and fallback
         direct = summarize_text_snapshot("Error: connection refused", "Previous: Starting server")
         assert "Pytest failed" in direct
         assert len(ollama_calls) == 1
+        assert ollama_calls[0]["model"] == "qwen2.5:0.5b"
+        assert ollama_calls[0]["options"]["temperature"] == 0.0
+        assert ollama_calls[0]["options"]["repeat_penalty"] == 1.15
+        assert ollama_calls[0]["options"]["num_predict"] == 120
+        assert "Summarize ONLY the facts explicitly written" in ollama_calls[0]["prompt"]
+        assert "Never invent meetings, roles, or facts" in ollama_calls[0]["prompt"]
+
+        fallback_cfg = load_config().vlm
+        fallback_cfg.summary_model = None
+        assert fallback_cfg.resolved_summary_model == fallback_cfg.vlm_model
 
         # SpotlightController caches in captures.structured_json["on_demand_summary"]
         controller = SpotlightController(HybridSearcher(conn, embedder=indexer.embedder))
@@ -597,7 +618,135 @@ def test_on_demand_summarize_text_snapshot_caches_into_sqlite(tmp_path, monkeypa
             assert "── AI Summary ──" in app.detail_text.get("1.0", "end")
             assert str(app.summarize_btn.cget("state")) == "normal"
             assert app.summarize_btn.cget("text") == "Summarize"
+
+            # Shift+Click regenerates & overwrites previously cached summary in SQLite
+            prev_calls = len(ollama_calls)
+            app._on_summarize_shift_press()
+            app._on_summarize()
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                app._drain_summary_results()
+                app.root.update()
+                if (
+                    app._summarizing_capture_id is None
+                    and "Regenerated summary" in (app.entries[0].on_demand_summary or "")
+                ):
+                    break
+                time.sleep(0.01)
+
+            assert len(ollama_calls) == prev_calls + 1
+            assert "Regenerated summary" in (app.entries[0].on_demand_summary or "")
+            regen_row = conn.execute(
+                "SELECT structured_json FROM captures WHERE capture_id = 'cap_ui_btn'"
+            ).fetchone()
+            assert regen_row is not None
+            assert "Regenerated summary" in json.loads(regen_row["structured_json"])["on_demand_summary"]
         finally:
             app.shutdown()
+    finally:
+        conn.close()
+
+
+def test_shopping_price_mrp_extraction_and_same_url_scroll_inheritance(tmp_path) -> None:
+    from ghosttrace.storage.indexer import extract_shopping_product_meta, format_product_meta_line
+
+    # Verify deterministic regex across Myntra, Amazon, Flipkart, AJIO
+    amazon_meta = extract_shopping_product_meta(
+        "Sony WH-1000XM5\nPrice: Rs. 24,990\nM.R.P.: ₹34,990\n(-29%)",
+        "https://www.amazon.in/dp/B09XS7JWHH",
+    )
+    assert amazon_meta["price"] == "Rs. 24,990"
+    assert amazon_meta["mrp"] == "₹34,990"
+    assert amazon_meta["discount"] == "29% OFF"
+
+    db_path = tmp_path / "shopping_meta.sqlite3"
+    conn = init_db(db_path)
+    try:
+        cfg = load_config(db_path_override=db_path)
+        cfg.capture.settle_debounce_ms = 0
+        cfg.vlm.vlm_enabled = False
+
+        frame_val = [40]
+
+        class _FrameStub:
+            def capture_frame(self, timestamp_ms: int | None = None) -> CapturedFrame:
+                return _make_frame(frame_val[0], timestamp_ms or 1000)
+
+        class _UIAStub:
+            def __init__(self, ctx: UIAContext) -> None:
+                self.ctx = ctx
+
+            def inspect_foreground(self) -> UIAContext:
+                return self.ctx
+
+        url = "https://www.myntra.com/shirts/roadster/12345/buy"
+        uia_stub = _UIAStub(
+            UIAContext(
+                app_name="chrome.exe",
+                window_title="Roadster Men Olive Casual Shirt - Myntra",
+                source_uri=url,
+                ui_text="Roadster Men Olive Shirt\n₹1199 MRP ₹2799 (57% OFF)\nApply coupon MYNTRASAVE",
+            )
+        )
+        pipeline = IngestionPipeline(
+            conn,
+            config=cfg,
+            frame_provider=_FrameStub(),
+            uia_provider=uia_stub,
+        )
+
+        # Capture 1 (top of page): extracts price, mrp, discount, coupon into structured_json["product_meta"]
+        assert pipeline.tick(timestamp_ms=1000).status == "debounced"
+        res1 = pipeline.tick(timestamp_ms=1100)
+        assert res1.status == "indexed"
+        assert res1.capture_id is not None
+
+        row1 = conn.execute(
+            "SELECT structured_json FROM captures WHERE capture_id = ?", (res1.capture_id,)
+        ).fetchone()
+        assert row1 is not None
+        meta1 = json.loads(row1["structured_json"])["product_meta"]
+        assert meta1 == {
+            "mrp": "₹2799",
+            "price": "₹1199",
+            "discount": "57% OFF",
+            "coupon": "MYNTRASAVE",
+        }
+
+        # Capture 2 (scrolled down on SAME source_uri, price/MRP out of view): inherits from Capture 1!
+        frame_val[0] = 180
+        uia_stub.ctx = UIAContext(
+            app_name="chrome.exe",
+            window_title="Roadster Men Olive Casual Shirt - Myntra",
+            source_uri=url,
+            ui_text="Product Details: 100% Pure Cotton, Regular Fit, Machine Wash, Spread Collar",
+        )
+        assert pipeline.tick(timestamp_ms=3000).status == "debounced"
+        res2 = pipeline.tick(timestamp_ms=3100)
+        assert res2.status == "indexed"
+        assert res2.capture_id is not None
+
+        row2 = conn.execute(
+            "SELECT structured_json FROM captures WHERE capture_id = ?", (res2.capture_id,)
+        ).fetchone()
+        assert row2 is not None
+        meta2 = json.loads(row2["structured_json"])["product_meta"]
+        assert meta2 == {
+            "price": "₹1199",
+            "mrp": "₹2799",
+            "discount": "57% OFF",
+            "coupon": "MYNTRASAVE",
+        }
+
+        # Inspector entry and summary context prepend [Price: ... | MRP: ... | Discount: ...]
+        controller = SpotlightController(HybridSearcher(conn, embedder=pipeline.indexer.embedder))
+        entry2 = controller.fetch_entry_by_id(res2.capture_id)
+        assert entry2 is not None
+        assert entry2.product_meta == meta2
+        expected_line = format_product_meta_line(meta2)
+        assert expected_line == "[Price: ₹1199 | MRP: ₹2799 | Discount: 57% OFF | Coupon: MYNTRASAVE]"
+
+        snap_text, _ = controller.build_summary_context(res2.capture_id)
+        assert expected_line in snap_text
     finally:
         conn.close()
