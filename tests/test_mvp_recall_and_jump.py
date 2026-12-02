@@ -1140,3 +1140,44 @@ def test_browser_tab_switch_prioritizes_omnibox_and_rejects_conflicting_product_
         assert res_ok.source_uri == "https://www.myntra.com/shirts/new/30083639/buy"
     finally:
         conn.close()
+
+
+def test_desktop_app_jump_routing_whatsapp_and_legacy_drive_roots(monkeypatch) -> None:
+    from ghosttrace.recall import source_jump
+    from ghosttrace.recall.source_jump import execute_jump, resolve_jump_target
+
+    wa_calls: list[str | None] = []
+    focus_calls: list[str] = []
+    file_calls: list[str] = []
+
+    monkeypatch.setattr(source_jump, "_jump_to_whatsapp", lambda chat: wa_calls.append(chat) or True)
+    monkeypatch.setattr(source_jump, "_focus_or_launch_app", lambda app: focus_calls.append(app) or True)
+
+    # 1. app://whatsapp.root.exe routes to _jump_to_whatsapp(None)
+    act_wa_app = resolve_jump_target("app://whatsapp.root.exe", app_name="whatsapp.root.exe")
+    assert act_wa_app.kind == "whatsapp_chat"
+    assert execute_jump(act_wa_app, file_opener=file_calls.append) is True
+
+    # 2. whatsapp://chat?name=Shilpa routes to _jump_to_whatsapp("Shilpa")
+    act_wa_chat = resolve_jump_target("whatsapp://chat?name=Shilpa", app_name="whatsapp.root.exe")
+    assert act_wa_chat.kind == "whatsapp_chat"
+    assert execute_jump(act_wa_chat, file_opener=file_calls.append) is True
+
+    # 3. Legacy file:///D:/ row with app_name="whatsapp.root.exe" routes to _jump_to_whatsapp(None), NOT D:\
+    act_wa_legacy = resolve_jump_target("file:///D:/", app_name="whatsapp.root.exe")
+    assert act_wa_legacy.kind == "whatsapp_chat"
+    assert execute_jump(act_wa_legacy, file_opener=file_calls.append) is True
+
+    assert wa_calls == [None, "Shilpa", None]
+
+    # 4. Generic desktop apps (app://spotify.exe and legacy file:///D:/ for antigravity.exe) route to _focus_or_launch_app
+    act_sp = resolve_jump_target("app://spotify.exe", app_name="spotify.exe")
+    assert act_sp.kind == "app_focus"
+    assert execute_jump(act_sp, file_opener=file_calls.append) is True
+
+    act_ag_legacy = resolve_jump_target("file:///D:/", app_name="antigravity.exe")
+    assert act_ag_legacy.kind == "app_focus"
+    assert execute_jump(act_ag_legacy, file_opener=file_calls.append) is True
+
+    assert focus_calls == ["spotify.exe", "antigravity.exe"]
+    assert file_calls == []

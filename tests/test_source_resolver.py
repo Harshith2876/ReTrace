@@ -274,3 +274,67 @@ def test_source_jump_ide_reuse_window_and_reveal_in_explorer(tmp_path, monkeypat
     formatted = middle_truncate_link(sample_uri, max_len=48)
     assert formatted.startswith("↗ ")
     assert "file:///" not in formatted
+
+
+def test_non_explorer_apps_never_return_bare_drive_root_and_route_to_desktop_jump(tmp_path) -> None:
+    from ghosttrace.ui.hotkey_bar import shorten_source_link
+
+    recent_dir = tmp_path / "Recent"
+    recent_dir.mkdir()
+    # Even if a .lnk points to bare drive root D:\, non-Explorer apps must never resolve to file:///D:/
+    (recent_dir / "WhatsApp.lnk").write_bytes(_build_synthetic_lnk("D:\\"))
+
+    resolver = SourceResolver(
+        recent_dirs=[recent_dir],
+        user_dirs=[],
+        vscode_storage_paths=[],
+        process_inspector=lambda _pid: ([], []),
+    )
+
+    wa_chat = resolver.resolve(
+        app_name="whatsapp.root.exe",
+        window_title="Shilpa - WhatsApp",
+    )
+    assert wa_chat.source_uri == "whatsapp://chat?name=Shilpa"
+    assert not (wa_chat.source_uri or "").startswith("file:///D:")
+
+    wa_home = resolver.resolve(
+        app_name="whatsapp.root.exe",
+        window_title="WhatsApp",
+    )
+    assert wa_home.source_uri == "app://whatsapp.root.exe"
+
+    sp_res = resolver.resolve(
+        app_name="spotify.exe",
+        window_title="Spotify Premium",
+    )
+    assert sp_res.source_uri == "app://spotify.exe"
+
+    ag_res = resolver.resolve(
+        app_name="antigravity.exe",
+        window_title="Antigravity Workspace",
+    )
+    assert ag_res.source_uri == "app://antigravity.exe"
+
+    # Link formatting & Reveal suppression
+    act_wa_chat = resolve_jump_target(wa_chat.source_uri, app_name="whatsapp.root.exe")
+    assert shorten_source_link(act_wa_chat, wa_chat.source_uri) == "↗ WhatsApp • Shilpa"
+    assert reveal_in_explorer(wa_chat.source_uri, app_name="whatsapp.root.exe") is False
+
+    act_wa_home = resolve_jump_target(wa_home.source_uri, app_name="whatsapp.root.exe")
+    assert shorten_source_link(act_wa_home, wa_home.source_uri) == "↗ Open WhatsApp"
+    assert reveal_in_explorer(wa_home.source_uri, app_name="whatsapp.root.exe") is False
+
+    act_sp = resolve_jump_target(sp_res.source_uri, app_name="spotify.exe")
+    assert shorten_source_link(act_sp, sp_res.source_uri) == "↗ Open Spotify"
+    assert reveal_in_explorer(sp_res.source_uri, app_name="spotify.exe") is False
+
+    # Legacy file:///D:/ row on non-Explorer app must hide Reveal and display Open <App>
+    act_legacy_ag = resolve_jump_target("file:///D:/", app_name="antigravity.exe")
+    assert act_legacy_ag.kind == "app_focus"
+    assert shorten_source_link(act_legacy_ag, "file:///D:/") == "↗ Open Antigravity"
+    assert reveal_in_explorer("file:///D:/", app_name="antigravity.exe") is False
+
+    # Explorer bare drive root remains local_file and revealable
+    act_explorer = resolve_jump_target("file:///D:/", app_name="explorer.exe")
+    assert act_explorer.kind == "local_file"

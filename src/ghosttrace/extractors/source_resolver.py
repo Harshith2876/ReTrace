@@ -11,12 +11,18 @@ import time
 from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from pydantic import BaseModel
 
+from ghosttrace.recall.source_jump import is_bare_drive_root
+
 _BROWSER_APPS = frozenset({"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe"})
 _IDE_APPS = frozenset({"code.exe", "cursor.exe", "vscodium.exe"})
+_WHATSAPP_APPS = frozenset({"whatsapp.root.exe", "whatsapp.exe"})
+_WHATSAPP_GENERIC_TITLES = frozenset(
+    {"whatsapp", "whatsapp beta", "chats", "calls", "status", "channels", "new chat"}
+)
 
 _APP_TITLE_SUFFIXES: tuple[str, ...] = (
     " - Google Chrome",
@@ -418,12 +424,13 @@ class SourceResolver:
 
         # Layer 1: Web Browsers & File Explorer
         if app_lower in _BROWSER_APPS and browser_source_uri:
-            loc = extract_source_locator(browser_source_uri, title, extracted_text)
-            if browser_source_uri.lower().startswith("file://"):
-                local_p = file_uri_to_path(browser_source_uri)
-                if local_p is not None and local_p.exists():
-                    self.record_resolved_dir(local_p)
-            return ResolvedSource(source_uri=browser_source_uri, source_locator=loc, layer="uia_browser")
+            if not is_bare_drive_root(browser_source_uri):
+                loc = extract_source_locator(browser_source_uri, title, extracted_text)
+                if browser_source_uri.lower().startswith("file://"):
+                    local_p = file_uri_to_path(browser_source_uri)
+                    if local_p is not None and local_p.exists():
+                        self.record_resolved_dir(local_p)
+                return ResolvedSource(source_uri=browser_source_uri, source_locator=loc, layer="uia_browser")
 
         if app_lower == "explorer.exe" and title.lower() not in {"program manager", "task switching"}:
             exp_uri = self._resolve_explorer_folder(
@@ -435,6 +442,16 @@ class SourceResolver:
             if exp_uri:
                 return ResolvedSource(source_uri=exp_uri, source_locator=None, layer="uia_explorer")
 
+        # WhatsApp active-chat detection & app:// fallback
+        if app_lower in _WHATSAPP_APPS or (
+            app_lower == "applicationframehost.exe" and "whatsapp" in title.lower()
+        ):
+            return self._resolve_whatsapp_source(
+                title=title,
+                extracted_text=extracted_text,
+                uia_control=uia_control,
+            )
+
         # Layer 5 (early for IDEs): VS Code / Cursor / VSCodium workspace & file resolution
         if app_lower in _IDE_APPS:
             ide_res = self._resolve_ide_source(
@@ -442,27 +459,91 @@ class SourceResolver:
                 extracted_text=extracted_text,
                 uia_control=uia_control,
             )
-            if ide_res is not None:
+            if ide_res is not None and not is_bare_drive_root(ide_res.source_uri):
                 return ide_res
 
         # Layer 2: Process command line & open file handles
         if pid:
             proc_res = self._resolve_from_process(pid=pid, window_title=title)
-            if proc_res is not None:
+            if proc_res is not None and not is_bare_drive_root(proc_res.source_uri):
                 return proc_res
 
         # Layer 3: Windows & Office Recent shortcuts (.lnk) with 5s TTL cache
         recent_res = self._resolve_from_recent_lnk(window_title=title)
-        if recent_res is not None:
+        if recent_res is not None and not is_bare_drive_root(recent_res.source_uri):
             return recent_res
 
         # Layer 4: Neighbor folder LRU cache & common user directories
         neighbor_res = self._resolve_from_neighbor_or_user_dirs(window_title=title)
-        if neighbor_res is not None:
+        if neighbor_res is not None and not is_bare_drive_root(neighbor_res.source_uri):
             return neighbor_res
 
         loc_only = extract_source_locator(None, title, extracted_text)
+        if app_lower and app_lower not in _BROWSER_APPS and app_lower not in {"explorer.exe", "unknown"}:
+            target_app = "spotify.exe" if (app_lower == "applicationframehost.exe" and "spotify" in title.lower()) else app_lower
+            return ResolvedSource(
+                source_uri=f"app://{target_app}",
+                source_locator=loc_only,
+                layer="app_uri",
+            )
         return ResolvedSource(source_uri=None, source_locator=loc_only, layer="none")
+
+    @staticmethod
+    def _resolve_whatsapp_source(
+        *,
+        title: str,
+        extracted_text: str = "",
+        uia_control: object | None = None,
+    ) -> ResolvedSource:
+        chat_name: str | None = None
+        m_title = re.match(r"^(.+?)\s*[-–—|]\s*WhatsApp(?:\s+Beta)?$", title, re.IGNORECASE) or re.match(
+            r"^WhatsApp(?:\s+Beta)?\s*[-–—|]\s*(.+?)$", title, re.IGNORECASE
+        )
+        if m_title:
+            cand = m_title.group(1).strip()
+            if cand and cand.lower() not in _WHATSAPP_GENERIC_TITLES:
+                chat_name = cand
+
+        if not chat_name and uia_control is not None:
+            try:
+                import uiautomation as auto  # type: ignore[import-not-found]
+
+                visited = 0
+                for ctrl, _depth in auto.WalkTree(
+                    uia_control,
+                    getChildren=lambda c: c.GetChildren(),
+                    includeTop=False,
+                    maxDepth=10,
+                ):
+                    visited += 1
+                    if visited > 140:
+                        break
+                    if getattr(ctrl, "ControlTypeName", "") != "ListItemControl":
+                        continue
+                    try:
+                        sel_pat = ctrl.GetSelectionItemPattern()
+                        if sel_pat is None or not getattr(sel_pat, "CurrentIsSelected", False):
+                            continue
+                    except Exception:
+                        continue
+                    raw_name = str(getattr(ctrl, "Name", "") or "").splitlines()[0].strip()
+                    if raw_name and raw_name.lower() not in _WHATSAPP_GENERIC_TITLES:
+                        chat_name = raw_name
+                        break
+            except Exception:
+                pass
+
+        if chat_name:
+            return ResolvedSource(
+                source_uri=f"whatsapp://chat?name={quote(chat_name)}",
+                source_locator=None,
+                layer="uia_whatsapp",
+            )
+        return ResolvedSource(
+            source_uri="app://whatsapp.root.exe",
+            source_locator=None,
+            layer="app_uri",
+        )
 
     def _resolve_explorer_folder(
         self,
@@ -860,12 +941,12 @@ class SourceResolver:
 
             for uri in uris:
                 p = file_uri_to_path(uri)
-                if p is not None and p.is_dir():
+                if p is not None and p.is_dir() and not is_bare_drive_root(str(p)):
                     candidates.append(p)
 
         try:
             cwd = Path.cwd()
-            if cwd.is_dir():
+            if cwd.is_dir() and not is_bare_drive_root(str(cwd)):
                 candidates.append(cwd)
         except Exception:
             pass

@@ -20,6 +20,7 @@ from ghosttrace.recall.hybrid_search import HybridSearcher, SearchHit, clean_sni
 from ghosttrace.recall.query_parser import QueryPlan, parse_query_plan
 from ghosttrace.recall.source_jump import (
     JumpAction,
+    app_display_name,
     execute_jump,
     resolve_jump_target,
     reveal_in_explorer,
@@ -330,11 +331,47 @@ def _format_display_target(raw: str) -> str:
     return norm
 
 
+def _format_desktop_jump_label(
+    jump_action: JumpAction | None,
+    source_uri: str | None = None,
+) -> str | None:
+    """Format clean display labels for ``whatsapp://``, ``app://``, and intercepted bare-drive jumps."""
+    if jump_action is not None:
+        if jump_action.kind == "whatsapp_chat":
+            raw_target = (jump_action.target or "").strip()
+            if raw_target and raw_target.lower() not in {"whatsapp.root.exe", "whatsapp.exe"}:
+                return f"↗ WhatsApp • {raw_target}"
+            return "↗ Open WhatsApp"
+        if jump_action.kind == "app_focus":
+            friendly = app_display_name(jump_action.app_name or jump_action.target)
+            return f"↗ Open {friendly}"
+
+    raw_uri = (source_uri or "").strip()
+    if raw_uri.lower().startswith("whatsapp://"):
+        from urllib.parse import parse_qs, unquote
+
+        parsed = urlparse(raw_uri)
+        chat_name = unquote((parse_qs(parsed.query).get("name") or [""])[0]).strip()
+        if chat_name:
+            return f"↗ WhatsApp • {chat_name}"
+        return "↗ Open WhatsApp"
+    if raw_uri.lower().startswith("app://"):
+        parsed = urlparse(raw_uri)
+        exe = (parsed.netloc or parsed.path.lstrip("/")).strip()
+        if exe.lower() in {"whatsapp.root.exe", "whatsapp.exe"}:
+            return "↗ Open WhatsApp"
+        return f"↗ Open {app_display_name(exe)}"
+    return None
+
+
 def middle_truncate_link(target: str, max_len: int = 56) -> str:
     """Format a clickable source link on 1 compact line with middle truncation."""
     raw = (target or "").strip()
     if not raw:
         return "No link available"
+    desktop_label = _format_desktop_jump_label(None, raw)
+    if desktop_label is not None:
+        return desktop_label
     display = _format_display_target(raw)
     if len(display) <= max_len:
         return f"↗ {display}"
@@ -349,6 +386,12 @@ def shorten_source_link(
     max_len: int = 44,
 ) -> str:
     """Format a compact clickable badge string for a memory card's source link."""
+    desktop_label = _format_desktop_jump_label(jump_action, source_uri)
+    if desktop_label is not None:
+        if len(desktop_label) > max_len:
+            return desktop_label[: max_len - 3].rstrip() + "..."
+        return desktop_label
+
     target = jump_action.target or source_uri
     if jump_action.kind == "none" or not target:
         return "No link"
@@ -3252,8 +3295,10 @@ class SpotlightPopupApp:
         target = entry.jump_action.target or entry.source_uri
         has_link = entry.jump_action.kind != "none" and bool(target)
         if has_link and target:
+            desktop_lbl = _format_desktop_jump_label(entry.jump_action, entry.source_uri)
+            link_display = desktop_lbl if desktop_lbl is not None else middle_truncate_link(target)
             self.detail_link_lbl.configure(
-                text=middle_truncate_link(target),
+                text=link_display,
                 fg=_LINK_TEXT,
                 font=("Segoe UI", 9, "underline"),
                 cursor="hand2",
@@ -3529,7 +3574,7 @@ class SpotlightPopupApp:
         if entry is None or entry.jump_action.kind != "local_file":
             return
         target = entry.source_uri or entry.jump_action.target
-        if reveal_in_explorer(target):
+        if reveal_in_explorer(target, app_name=entry.app_name):
             self.status_lbl.configure(text="Opened containing folder in Explorer.")
 
     def _on_move_down(self, _event: Any = None) -> str:
