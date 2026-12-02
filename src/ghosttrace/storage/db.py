@@ -79,7 +79,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
     chunk_type UNINDEXED,
     content_text,
     content='chunks',
-    content_rowid='rowid'
+    content_rowid='rowid',
+    tokenize='porter unicode61'
 );
 
 CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
@@ -304,11 +305,70 @@ def _migrate_chunks_check_constraint(conn: sqlite3.Connection) -> None:
         conn.execute("PRAGMA foreign_keys = ON;")
 
 
+def ensure_fts5_porter_tokenizer(conn: sqlite3.Connection) -> bool:
+    """Idempotently migrate ``chunks_fts`` to ``tokenize='porter unicode61'``."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chunks_fts'"
+    ).fetchone()
+    if row is None or not row["sql"]:
+        return False
+    if "porter" in str(row["sql"]).lower():
+        return False
+
+    with conn:
+        conn.execute("DROP TRIGGER IF EXISTS chunks_ai")
+        conn.execute("DROP TRIGGER IF EXISTS chunks_ad")
+        conn.execute("DROP TRIGGER IF EXISTS chunks_au")
+        conn.execute("DROP TABLE IF EXISTS chunks_fts")
+        conn.execute(
+            """
+            CREATE VIRTUAL TABLE chunks_fts USING fts5(
+                chunk_id UNINDEXED,
+                capture_id UNINDEXED,
+                chunk_type UNINDEXED,
+                content_text,
+                content='chunks',
+                content_rowid='rowid',
+                tokenize='porter unicode61'
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TRIGGER chunks_ai AFTER INSERT ON chunks BEGIN
+                INSERT INTO chunks_fts(rowid, chunk_id, capture_id, chunk_type, content_text)
+                VALUES (new.rowid, new.chunk_id, new.capture_id, new.chunk_type, new.content_text);
+            END
+            """
+        )
+        conn.execute(
+            """
+            CREATE TRIGGER chunks_ad AFTER DELETE ON chunks BEGIN
+                INSERT INTO chunks_fts(chunks_fts, rowid, chunk_id, capture_id, chunk_type, content_text)
+                VALUES ('delete', old.rowid, old.chunk_id, old.capture_id, old.chunk_type, old.content_text);
+            END
+            """
+        )
+        conn.execute(
+            """
+            CREATE TRIGGER chunks_au AFTER UPDATE ON chunks BEGIN
+                INSERT INTO chunks_fts(chunks_fts, rowid, chunk_id, capture_id, chunk_type, content_text)
+                VALUES ('delete', old.rowid, old.chunk_id, old.capture_id, old.chunk_type, old.content_text);
+                INSERT INTO chunks_fts(rowid, chunk_id, capture_id, chunk_type, content_text)
+                VALUES (new.rowid, new.chunk_id, new.capture_id, new.chunk_type, new.content_text);
+            END
+            """
+        )
+        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
+    return True
+
+
 def init_db(db_path: str | Path) -> sqlite3.Connection:
     """Initialize the GhostTrace database schema and return an open connection."""
     conn = connect_db(db_path)
     conn.executescript(SCHEMA_SQL)
     _migrate_chunks_check_constraint(conn)
+    ensure_fts5_porter_tokenizer(conn)
     conn.commit()
     return conn
 
@@ -511,6 +571,7 @@ def search_chunks_fts(
     max_ts_ms: int | None = None,
     exclude_capture_id: str | None = None,
     app_name: str | None = None,
+    domain_filter: str | None = None,
 ) -> list[dict[str, Any]]:
     """Run an FTS5 keyword search over ``chunks_fts`` joined with capture metadata."""
     cleaned_query = query.strip()
@@ -536,6 +597,9 @@ def search_chunks_fts(
     if app_name and app_name.strip():
         clauses.append("LOWER(cap.app_name) = ?")
         params.append(app_name.strip().lower())
+    if domain_filter and domain_filter.strip():
+        clauses.append("LOWER(COALESCE(cap.source_uri, '')) LIKE ?")
+        params.append(f"%{domain_filter.strip().lower()}%")
 
     where_sql = " AND ".join(clauses)
     sql = f"""
@@ -590,6 +654,9 @@ def list_timeline_cursor(
     conn: sqlite3.Connection,
     *,
     app_name: str | None = None,
+    domain_filter: str | None = None,
+    min_captured_at_ms: int | None = None,
+    max_captured_at_ms: int | None = None,
     cursor_ms: int | None = None,
     cursor_id: str | None = None,
     direction: Literal["before", "after"] | str = "before",
@@ -606,11 +673,21 @@ def list_timeline_cursor(
     cmp_op = "<" if is_before else ">"
     order_dir = "DESC" if is_before else "ASC"
 
-    app_clause = ""
+    extra_clauses: list[str] = []
     base_params: list[Any] = []
     if app_name and app_name.strip():
-        app_clause = "AND LOWER(app_name) = ?"
+        extra_clauses.append("AND LOWER(app_name) = ?")
         base_params.append(app_name.strip().lower())
+    if domain_filter and domain_filter.strip():
+        extra_clauses.append("AND LOWER(COALESCE(source_uri, '')) LIKE ?")
+        base_params.append(f"%{domain_filter.strip().lower()}%")
+    if min_captured_at_ms is not None:
+        extra_clauses.append("AND captured_at_ms >= ?")
+        base_params.append(min_captured_at_ms)
+    if max_captured_at_ms is not None:
+        extra_clauses.append("AND captured_at_ms <= ?")
+        base_params.append(max_captured_at_ms)
+    filter_sql = " ".join(extra_clauses)
 
     chunk_size = max(limit * 3, 20)
     scan_ms = cursor_ms
@@ -639,7 +716,7 @@ def list_timeline_cursor(
             FROM captures
             WHERE is_deleted = 0
             {_TRANSIENT_SHELL_SQL}
-            {app_clause}
+            {filter_sql}
             {cursor_clause}
             ORDER BY captured_at_ms {order_dir}, capture_id {order_dir}
             LIMIT ?

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from ghosttrace.config import RecallConfig, UIConfig, VLMConfig, load_config
 from ghosttrace.extractors.vlm_runner import summarize_text_snapshot
 from ghosttrace.recall.hybrid_search import HybridSearcher, SearchHit, clean_snippet
+from ghosttrace.recall.query_parser import QueryPlan, parse_query_plan
 from ghosttrace.recall.source_jump import (
     JumpAction,
     execute_jump,
@@ -111,6 +112,46 @@ _BROWSER_TITLE_SUFFIX_RE = re.compile(
     r"\s*[-–—]\s*(?:Google Chrome|Microsoft Edge|Brave|Mozilla Firefox|Opera)\s*$",
     re.IGNORECASE,
 )
+
+
+def extract_highlight_terms(
+    query: str,
+    *,
+    dismissed_filters: set[str] | None = None,
+) -> list[str]:
+    """Return cleaned keyword tokens from ``QueryPlan.fts_query`` for highlighting."""
+    cleaned_query = (query or "").strip()
+    if not cleaned_query:
+        return []
+    plan = parse_query_plan(cleaned_query, dismissed_filters=dismissed_filters)
+    target_text = plan.fts_query
+    if not target_text:
+        return []
+    tokens = [tok for tok in re.findall(r"[A-Za-z0-9_]+", target_text) if len(tok) >= 2]
+    if not tokens:
+        tokens = re.findall(r"[A-Za-z0-9_]+", target_text)
+    return list(dict.fromkeys(tokens))
+
+
+def find_highlight_spans(
+    text: str,
+    query: str,
+    *,
+    dismissed_filters: set[str] | None = None,
+) -> list[tuple[int, int]]:
+    """Find case-insensitive word-boundary highlight spans for cleaned ``QueryPlan`` terms."""
+    if not text or not query or not query.strip():
+        return []
+    terms = extract_highlight_terms(query, dismissed_filters=dismissed_filters)
+    if not terms:
+        return []
+    patterns: list[str] = []
+    for tok in terms:
+        low = tok.lower()
+        stem = tok[:-1] if (len(tok) > 3 and low.endswith("s") and not low.endswith("ss")) else tok
+        patterns.append(rf"\b{re.escape(stem)}\w*\b")
+    combined_re = re.compile("|".join(patterns), re.IGNORECASE)
+    return [(m.start(), m.end()) for m in combined_re.finditer(text)]
 
 # Matte-black monochrome palette (zero blue tints)
 _BG_ROOT = "#09090B"
@@ -518,6 +559,10 @@ class CardPaginationState(BaseModel):
     mode: PaginationMode = "empty_timeline"
     query: str = ""
     app_filter: str | None = None
+    domain_filter: str | None = None
+    min_ts_ms: int | None = None
+    max_ts_ms: int | None = None
+    query_plan: QueryPlan | None = None
     page_size: int = 10
     max_rendered_cards: int = 100
     entries: list[SpotlightEntry] = Field(default_factory=list)
@@ -707,6 +752,8 @@ class SpotlightController:
         window_minutes: int = 30,
         page_size: int | None = None,
         max_rendered_cards: int | None = None,
+        dismissed_filters: set[str] | None = None,
+        now_ms: int | None = None,
     ) -> CardPaginationState:
         """Initialize a paginated session across Empty Timeline, Temporal, or Standard Search."""
         cleaned = query.strip()
@@ -746,7 +793,52 @@ class SpotlightController:
                 relation="before",
             )
 
-        parsed = parse_temporal_query(cleaned)
+        plan = parse_query_plan(cleaned, now_ms=now_ms, dismissed_filters=dismissed_filters)
+        effective_app = app_filter if (app_filter and app_filter.strip()) else plan.app_filter
+        parsed = plan.temporal_relation
+
+        # Pure-Filter Chronological Fast Path via O(log N) B-tree cursor
+        if (
+            not plan.fts_query
+            and not plan.vector_query
+            and parsed is None
+            and (
+                effective_app is not None
+                or plan.domain_filter is not None
+                or plan.min_captured_at_ms is not None
+                or plan.max_captured_at_ms is not None
+            )
+        ):
+            page = list_timeline_cursor(
+                self.searcher.conn,
+                app_name=effective_app,
+                domain_filter=plan.domain_filter,
+                min_captured_at_ms=plan.min_captured_at_ms,
+                max_captured_at_ms=plan.max_captured_at_ms,
+                cursor_ms=None,
+                cursor_id=None,
+                direction="before",
+                limit=first_batch_limit,
+                collapse_consecutive=True,
+            )
+            entries = self._hydrate_chronological_items(page.items, ref_cap=None, parsed=None)
+            return CardPaginationState(
+                mode="empty_timeline",
+                query=cleaned,
+                app_filter=effective_app,
+                domain_filter=plan.domain_filter,
+                min_ts_ms=plan.min_captured_at_ms,
+                max_ts_ms=plan.max_captured_at_ms,
+                query_plan=plan,
+                page_size=eff_page_size,
+                max_rendered_cards=eff_max_cards,
+                entries=entries,
+                has_more=page.has_more,
+                cursor_ms=page.next_cursor_ms,
+                cursor_id=page.next_cursor_id,
+                relation="before",
+            )
+
         if parsed is not None and not parsed.target_query:
             # Mode 2: Pure Chronological Temporal Query (no 30-minute hard cutoff)
             ref_hits = self.searcher._standard_search(
@@ -822,7 +914,8 @@ class SpotlightController:
                 return CardPaginationState(
                     mode="temporal_chronological",
                     query=cleaned,
-                    app_filter=app_filter,
+                    app_filter=effective_app,
+                    query_plan=plan,
                     page_size=eff_page_size,
                     max_rendered_cards=eff_max_cards,
                     entries=chosen_entries,
@@ -850,6 +943,8 @@ class SpotlightController:
             app_name=app_filter,
             expand_neighbors=self.config.expand_neighbors,
             enable_temporal=(parsed is not None and bool(parsed.target_query)),
+            dismissed_filters=dismissed_filters,
+            now_ms=now_ms,
         )
         self.last_temporal_reference = result.temporal_reference
         self.last_temporal_anchor = result.temporal_reference
@@ -866,7 +961,11 @@ class SpotlightController:
         return CardPaginationState(
             mode="temporal_targeted" if is_targeted else "standard",
             query=cleaned,
-            app_filter=app_filter,
+            app_filter=effective_app,
+            domain_filter=plan.domain_filter,
+            min_ts_ms=plan.min_captured_at_ms,
+            max_ts_ms=plan.max_captured_at_ms,
+            query_plan=result.query_plan or plan,
             page_size=eff_page_size,
             max_rendered_cards=eff_max_cards,
             entries=initial_entries,
@@ -893,6 +992,9 @@ class SpotlightController:
             page = list_timeline_cursor(
                 self.searcher.conn,
                 app_name=state.app_filter,
+                domain_filter=state.domain_filter,
+                min_captured_at_ms=state.min_ts_ms,
+                max_captured_at_ms=state.max_ts_ms,
                 cursor_ms=state.cursor_ms,
                 cursor_id=state.cursor_id,
                 direction="before",
@@ -1385,8 +1487,10 @@ class SpotlightPopupApp:
         self._search_gen: int = 0
         self._rendered_search_gen: int = 0
         self._results_confirmed_for_query: bool = False
+        self._dismissed_filters: set[str] = set()
+        self._dismissed_query_text: str = ""
         self._search_cv = threading.Condition()
-        self._pending_search: tuple[int, str, str | None, int, int, int] | None = None
+        self._pending_search: tuple[int, str, str | None, int, int, int, tuple[str, ...]] | None = None
         self._heartbeat_id: str | None = None
         self._search_after_id: str | None = None
         self._search_thread = threading.Thread(
@@ -1603,7 +1707,10 @@ class SpotlightPopupApp:
         self.pills_frame = tk.Frame(self.header_bar, bg=_BG_SURFACE)
         self.pills_frame.pack(fill="x", pady=(8, 0))
 
-        tk.Frame(outer, bg=_BORDER_DEFAULT, height=1).pack(fill="x")
+        # Dismissible QueryPlan Filter Pills row (packed conditionally beneath App Filter Pills)
+        self.filter_pills_frame = tk.Frame(self.header_bar, bg=_BG_SURFACE)
+        self._header_divider = tk.Frame(outer, bg=_BORDER_DEFAULT, height=1)
+        self._header_divider.pack(fill="x")
 
         # Sleek 1-line Temporal Context Banner (packed only when a relational temporal query matches)
         self.context_banner = tk.Frame(
@@ -2293,6 +2400,51 @@ class SpotlightPopupApp:
         self._update_pill_styles()
         self._perform_search(reset_window=True)
 
+    def _render_filter_pills(self, plan: QueryPlan | None) -> None:
+        for child in self.filter_pills_frame.winfo_children():
+            child.destroy()
+        if plan is None or not plan.active_pills:
+            self.filter_pills_frame.pack_forget()
+            return
+        self.filter_pills_frame.pack(fill="x", pady=(6, 0))
+        for pill in plan.active_pills:
+            chip = self.tk.Frame(
+                self.filter_pills_frame,
+                bg=_PILL_BG,
+                highlightbackground=_BORDER_DEFAULT,
+                highlightthickness=1,
+            )
+            chip.pack(side="left", padx=(0, 6))
+            self.tk.Label(
+                chip,
+                text=pill.label,
+                bg=_PILL_BG,
+                fg=_TEXT_SECONDARY,
+                font=("Segoe UI", 8),
+                padx=7,
+                pady=1,
+            ).pack(side="left")
+            self.tk.Button(
+                chip,
+                text="\u00d7",
+                command=lambda k=pill.key: self._dismiss_filter_pill(k),
+                bg=_PILL_BG,
+                fg=_TEXT_MUTED,
+                activebackground=_BTN_SECONDARY_HOVER,
+                activeforeground=_TEXT_PRIMARY,
+                relief="flat",
+                borderwidth=0,
+                font=("Segoe UI", 8, "bold"),
+                padx=5,
+                pady=0,
+                cursor="hand2",
+            ).pack(side="left")
+
+    def _dismiss_filter_pill(self, key: str) -> None:
+        self._dismissed_query_text = self.query_var.get()
+        self._dismissed_filters.add(key)
+        self._perform_search(reset_window=False)
+
     def _sync_placeholder(self) -> None:
         if self.query_var.get():
             self.placeholder_lbl.place_forget()
@@ -2307,6 +2459,9 @@ class SpotlightPopupApp:
                 pass
             self._search_after_id = None
         self.query_var.set("")
+        self._dismissed_filters.clear()
+        self._dismissed_query_text = ""
+        self._render_filter_pills(None)
         self.active_app_filter = None
         self._update_pill_styles()
         self._sync_placeholder()
@@ -2353,6 +2508,10 @@ class SpotlightPopupApp:
 
     def _on_query_var_changed(self, *_args: Any) -> None:
         self._results_confirmed_for_query = False
+        current = self.query_var.get()
+        if current != self._dismissed_query_text:
+            self._dismissed_filters.clear()
+            self._dismissed_query_text = current
 
     def _on_query_key_release(self, event: Any = None) -> None:
         self._sync_placeholder()
@@ -2529,6 +2688,7 @@ class SpotlightPopupApp:
         win_min = self._window_minutes
         page_size = self.ui_config.timeline_page_size
         max_cards = self.ui_config.max_rendered_cards
+        dismissed_snap = tuple(sorted(self._dismissed_filters))
 
         self._search_gen += 1
         gen = self._search_gen
@@ -2538,7 +2698,15 @@ class SpotlightPopupApp:
             pass
 
         with self._search_cv:
-            self._pending_search = (gen, query, app_filter, win_min, page_size, max_cards)
+            self._pending_search = (
+                gen,
+                query,
+                app_filter,
+                win_min,
+                page_size,
+                max_cards,
+                dismissed_snap,
+            )
             self._search_cv.notify_all()
 
     def _search_worker_loop(self) -> None:
@@ -2553,7 +2721,7 @@ class SpotlightPopupApp:
                 self._pending_search = None
 
             assert task is not None
-            gen, query, app_filter, win_min, page_size, max_cards = task
+            gen, query, app_filter, win_min, page_size, max_cards, dismissed_snap = task
             if self._destroyed or gen != self._search_gen:
                 continue
 
@@ -2584,6 +2752,7 @@ class SpotlightPopupApp:
                     window_minutes=win_min,
                     page_size=page_size,
                     max_rendered_cards=max_cards,
+                    dismissed_filters=set(dismissed_snap) if dismissed_snap else None,
                 )
                 temporal_ref = worker_ctrl.last_temporal_reference
             except Exception:
@@ -2632,10 +2801,12 @@ class SpotlightPopupApp:
             window_minutes=self._window_minutes,
             page_size=self.ui_config.timeline_page_size,
             max_rendered_cards=self.ui_config.max_rendered_cards,
+            dismissed_filters=set(self._dismissed_filters) if self._dismissed_filters else None,
         )
         self._rendered_search_gen = gen
         self._pagination = state
         self.entries = state.entries
+        self._render_filter_pills(state.query_plan)
         self._refresh_context_banner()
         self._render_cards(query)
 
@@ -2653,6 +2824,7 @@ class SpotlightPopupApp:
         self.controller.last_temporal_anchor = temporal_ref
         self._pagination = state
         self.entries = state.entries
+        self._render_filter_pills(state.query_plan)
         self._refresh_context_banner()
         self._render_cards(query)
 
@@ -3040,28 +3212,17 @@ class SpotlightPopupApp:
         first_match: str | None = None
         cleaned_query = (query or "").strip()
         if cleaned_query:
-            tokens = [tok for tok in re.findall(r"[A-Za-z0-9_]+", cleaned_query) if len(tok) >= 2]
-            if not tokens:
-                tokens = re.findall(r"[A-Za-z0-9_]+", cleaned_query)
-            count_var = self.tk.IntVar(value=0)
-            for tok in dict.fromkeys(tokens):
-                start_pos = "1.0"
-                while True:
-                    pos = self.detail_text.search(
-                        tok,
-                        start_pos,
-                        stopindex=body_end,
-                        nocase=True,
-                        count=count_var,
-                    )
-                    if not pos:
-                        break
-                    length = max(1, count_var.get())
-                    end_pos = f"{pos}+{length}c"
-                    self.detail_text.tag_add("match", pos, end_pos)
-                    if first_match is None or self.detail_text.compare(pos, "<", first_match):
-                        first_match = pos
-                    start_pos = end_pos
+            spans = find_highlight_spans(
+                text,
+                cleaned_query,
+                dismissed_filters=self._dismissed_filters or None,
+            )
+            for start_off, end_off in spans:
+                start_pos = f"1.0+{start_off}c"
+                end_pos = f"1.0+{end_off}c"
+                self.detail_text.tag_add("match", start_pos, end_pos)
+                if first_match is None:
+                    first_match = start_pos
 
         self.detail_text.configure(state="disabled")
         if first_match is not None:

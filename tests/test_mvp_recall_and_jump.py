@@ -93,7 +93,7 @@ def test_default_vlm_disabled_and_allowed_apps_filtering(tmp_path) -> None:
         assert cfg.vlm.vlm_enabled is True
         assert cfg.vlm.vlm_model == "hf.co/ggml-org/SmolVLM2-256M-Video-Instruct-GGUF:Q8_0"
         assert cfg.vlm.vlm_max_dim == 512
-        assert cfg.vlm.vlm_max_calls_per_min == 3
+        assert cfg.vlm.vlm_max_calls_per_min == 5
         assert cfg.vlm.vlm_timeout_sec == 25.0
         assert cfg.vlm.vlm_pause_on_battery is True
         cfg.vlm.vlm_enabled = False

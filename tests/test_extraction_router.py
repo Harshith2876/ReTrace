@@ -519,3 +519,76 @@ def test_split_pane_chat_ocr_crop_and_sticky_navbar_cleaning() -> None:
         is_browser=True,
     )
     assert cleaned_uia == "Roadster Men Olive Shirt ₹1199"
+
+
+def test_ecommerce_ocr_rupee_normalization_and_uia_preference_and_vlm_rate_limit(tmp_path: Path) -> None:
+    import json
+
+    from ghosttrace.config import load_config
+    from ghosttrace.extractors.ocr_router import normalize_ocr_currency_noise
+    from ghosttrace.storage.indexer import extract_shopping_product_meta
+
+    assert load_config().vlm.vlm_max_calls_per_min == 5
+
+    noisy = "Roadster Shirt\nF575\nMRP #1-5-9-9\nT1299\n#4-5-99"
+    normalized = normalize_ocr_currency_noise(noisy)
+    assert "₹575" in normalized
+    assert "MRP ₹1599" in normalized
+    assert "₹1299" in normalized
+    assert "₹4599" in normalized
+
+    meta_from_ocr = extract_shopping_product_meta(
+        "Roadster Shirt\nF575\nMRP 1-5-9-9\n(64% OFF)",
+        "https://www.myntra.com/shirts/roadster/999/buy",
+    )
+    assert meta_from_ocr["price"] == "₹575"
+    assert meta_from_ocr["mrp"] == "₹1599"
+    assert meta_from_ocr["discount"] == "64% OFF"
+
+    # Verify UIA price/MRP takes precedence over noisy OCR strikethrough artifacts
+    conn = init_db(tmp_path / "uia_pref.sqlite3")
+    try:
+        cfg = load_config(db_path_override=tmp_path / "uia_pref.sqlite3")
+        cfg.capture.settle_debounce_ms = 0
+        cfg.vlm.vlm_enabled = False
+        cfg.extraction.ocr_force_title_keywords = ["myntra"]
+
+        class _FrameStub:
+            def capture_frame(self, timestamp_ms: int | None = None) -> CapturedFrame:
+                return _make_solid_frame(77, timestamp_ms or 1000)
+
+        class _UIAStub:
+            def inspect_foreground(self) -> UIAContext:
+                return UIAContext(
+                    app_name="chrome.exe",
+                    window_title="Roadster Shirt - Myntra",
+                    source_uri="https://www.myntra.com/shirts/roadster/888/buy",
+                    ui_text="Roadster Men Olive Shirt\n₹575\nMRP ₹1599",
+                )
+
+        class _OCRStub:
+            def recognize(self, _frame: CapturedFrame) -> str:
+                return "Roadster Shirt #4-5-99 MRP #9-9-9-9"
+
+        pipeline = IngestionPipeline(
+            conn,
+            config=cfg,
+            frame_provider=_FrameStub(),
+            uia_provider=_UIAStub(),
+            ocr_provider=_OCRStub(),
+        )
+        assert pipeline.tick(timestamp_ms=1000).status == "debounced"
+        res = pipeline.tick(timestamp_ms=1100)
+        assert res.status == "indexed"
+        assert res.capture_id is not None
+
+        row = conn.execute(
+            "SELECT structured_json FROM captures WHERE capture_id = ?",
+            (res.capture_id,),
+        ).fetchone()
+        assert row is not None
+        pm = json.loads(row["structured_json"])["product_meta"]
+        assert pm["price"] == "₹575"
+        assert pm["mrp"] == "₹1599"
+    finally:
+        conn.close()

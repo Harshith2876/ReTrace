@@ -271,25 +271,28 @@ def extract_shopping_product_meta(text: str, source_uri: str | None) -> dict[str
     if not is_shopping_domain(source_uri) or not text or not text.strip():
         return {}
 
+    from ghosttrace.extractors.ocr_router import normalize_ocr_currency_noise
+
+    normalized = normalize_ocr_currency_noise(text)
     meta: dict[str, str] = {}
 
-    mrp_match = _MRP_RE.search(text)
+    mrp_match = _MRP_RE.search(normalized)
     if mrp_match:
         meta["mrp"] = _format_currency_value(mrp_match.group(1), mrp_match.group(2))
 
     # Mask MRP spans before scanning for selling price so MRP isn't double-counted.
-    masked_text = _MRP_RE.sub(" ", text)
+    masked_text = _MRP_RE.sub(" ", normalized)
     price_match = _EXPLICIT_PRICE_RE.search(masked_text) or _CURRENCY_AMOUNT_RE.search(masked_text)
     if price_match:
         meta["price"] = _format_currency_value(price_match.group(1), price_match.group(2))
 
-    disc_match = _DISCOUNT_RE.search(text)
+    disc_match = _DISCOUNT_RE.search(normalized)
     if disc_match:
         pct = disc_match.group(1) or disc_match.group(2)
         if pct:
             meta["discount"] = f"{pct}% OFF"
 
-    for coupon_match in _COUPON_RE.finditer(text):
+    for coupon_match in _COUPON_RE.finditer(normalized):
         code = coupon_match.group(1).strip()
         if code == code.upper() and any(ch.isalpha() for ch in code):
             meta["coupon"] = code
@@ -476,14 +479,20 @@ class CaptureIndexer:
                 if isinstance(existing_struct.get("product_meta"), dict)
                 else {}
             )
+            uia_meta_text = "\n".join(
+                part
+                for part in (linked_capture.window_title, ui_text)
+                if part and part.strip()
+            )
             extracted_pm = extract_shopping_product_meta(
-                "\n".join(
-                    part
-                    for part in (linked_capture.window_title, ui_text, ocr_text)
-                    if part and part.strip()
-                ),
+                uia_meta_text,
                 linked_capture.source_uri,
             )
+            if ocr_text and ocr_text.strip():
+                ocr_pm = extract_shopping_product_meta(ocr_text, linked_capture.source_uri)
+                for k, v in ocr_pm.items():
+                    if not extracted_pm.get(k):
+                        extracted_pm[k] = v
             for k, v in extracted_pm.items():
                 if not current_pm.get(k):
                     current_pm[k] = v

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Protocol
+from urllib.parse import urlparse
 
 from ghosttrace.capture.ram_capture import CapturedFrame
 from ghosttrace.config import ExtractionConfig, load_config
@@ -62,6 +64,42 @@ _SPLIT_PANE_CHAT_APPS = frozenset(
 )
 _SPLIT_PANE_CHAT_TITLE_CUES = ("whatsapp", "discord", "slack")
 _BROWSER_MIN_UIA_CHARS = 150
+
+_SHOPPING_DOMAIN_HINTS = ("myntra.com", "amazon.", "flipkart.com", "ajio.com")
+_SHOPPING_TITLE_HINTS = ("myntra", "amazon", "flipkart", "ajio")
+
+# Strikethrough digit artifacts from winocr (e.g. "1-5-9-9", "4-5-99", "9-9-9")
+_STRIKETHROUGH_DIGITS_RE = re.compile(
+    r"(?<![A-Za-z0-9-])(\d{1,2}(?:-\d{1,2}){2,4})(?![A-Za-z0-9-])"
+)
+# Common winocr Rupee symbol misreads: '#' followed by 2+ digits, or 'F'/'T' followed by 3+ digits
+_RUPEE_HASH_MISREAD_RE = re.compile(
+    r"(?<![A-Za-z0-9])#\s*([1-9][0-9,]+(?:\.[0-9]{1,2})?)\b"
+)
+_RUPEE_FT_MISREAD_RE = re.compile(
+    r"(?<![A-Za-z0-9])[FT]\s*([1-9][0-9,]{2,}(?:\.[0-9]{1,2})?)\b"
+)
+
+
+def _is_shopping_context(uia: UIAContext) -> bool:
+    uri = (uia.source_uri or "").strip().lower()
+    if uri:
+        parsed = urlparse(uri if "://" in uri else f"https://{uri}")
+        host = (parsed.hostname or "").lower()
+        if any(dom in host for dom in _SHOPPING_DOMAIN_HINTS):
+            return True
+    title = (uia.window_title or "").strip().lower()
+    return any(hint in title for hint in _SHOPPING_TITLE_HINTS)
+
+
+def normalize_ocr_currency_noise(text: str) -> str:
+    """Normalize winocr Rupee symbol misreads (#, F, T) and strikethrough digit artifacts."""
+    if not text or not text.strip():
+        return ""
+    cleaned = _STRIKETHROUGH_DIGITS_RE.sub(lambda m: m.group(1).replace("-", ""), text)
+    cleaned = _RUPEE_HASH_MISREAD_RE.sub(r"₹\1", cleaned)
+    cleaned = _RUPEE_FT_MISREAD_RE.sub(r"₹\1", cleaned)
+    return cleaned
 
 
 def _is_split_pane_chat(uia: UIAContext) -> bool:
@@ -201,6 +239,8 @@ def run_conditional_ocr(
     try:
         raw_text = ocr.recognize(target_frame).strip()
         cleaned_text = strip_sticky_navbar_and_ocr_noise(raw_text)
+        if _is_shopping_context(uia):
+            cleaned_text = normalize_ocr_currency_noise(cleaned_text)
         return cleaned_text, True, reason
     finally:
         if target_frame is not frame:

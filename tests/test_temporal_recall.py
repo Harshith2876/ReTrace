@@ -742,3 +742,76 @@ def test_100_card_tkinter_cap_stops_appending(tmp_path: Path) -> None:
         assert controller.load_next_page(state) == []
     finally:
         conn.close()
+
+
+def test_extract_time_filter_and_conversational_stopword_stripping(tmp_path: Path) -> None:
+    from datetime import datetime
+
+    from ghosttrace.recall.temporal_search import extract_time_filter
+
+    # 2026-12-02 11:30:00 local time
+    now_dt = datetime(2026, 12, 2, 11, 30, 0)
+    now_ms = int(now_dt.timestamp() * 1000)
+
+    cleaned, min_ms, max_ms = extract_time_filter(
+        "all the shirts i browsed in the last 30 min",
+        now_ms=now_ms,
+    )
+    assert cleaned == "shirts"
+    assert min_ms == now_ms - 30 * 60 * 1000
+    assert max_ms == now_ms
+
+    c2, min2, max2 = extract_time_filter("python errors past 2 hours", now_ms=now_ms)
+    assert c2 == "python errors"
+    assert min2 == now_ms - 2 * 3_600_000
+    assert max2 == now_ms
+
+    c3, min3, max3 = extract_time_filter("show me my notes from yesterday", now_ms=now_ms)
+    assert c3 == "notes"
+    assert min3 == int(datetime(2026, 12, 1, 0, 0, 0).timestamp() * 1000)
+    assert max3 == int(datetime(2026, 12, 2, 0, 0, 0).timestamp() * 1000) - 1
+
+    c4, min4, max4 = extract_time_filter("shirts this morning", now_ms=now_ms)
+    assert c4 == "shirts"
+    assert min4 == int(datetime(2026, 12, 2, 5, 0, 0).timestamp() * 1000)
+    assert max4 == int(datetime(2026, 12, 2, 12, 0, 0).timestamp() * 1000) - 1
+
+    # End-to-end HybridSearcher enforcement: recent capture returned, 2-day-old capture excluded
+    conn = init_db(tmp_path / "time_filter.sqlite3")
+    try:
+        tracker = SessionTracker(conn)
+        indexer = CaptureIndexer(conn, config=IndexingConfig(embedding_dim=64))
+
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="old_shirt",
+            app_name="chrome.exe",
+            window_title="Old Cotton Shirts in the Sale - Myntra",
+            ts_ms=now_ms - 2 * 86_400_000,
+            text="All the shirts in the winter sale on Myntra",
+            source_uri="https://www.myntra.com/shirts/old/1",
+        )
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="recent_shirt",
+            app_name="chrome.exe",
+            window_title="Roadster Olive Shirts - Myntra",
+            ts_ms=now_ms - 10 * 60_000,
+            text="Roadster Olive Cotton Shirts ₹575",
+            source_uri="https://www.myntra.com/shirts/roadster/2",
+        )
+
+        searcher = HybridSearcher(conn, embedder=indexer.embedder)
+        hits = searcher.search(
+            "all the shirts i browsed in the last 30 min",
+            now_ms=now_ms,
+        )
+        hit_ids = [h.capture.capture_id for h in hits]
+        assert "recent_shirt" in hit_ids
+        assert "old_shirt" not in hit_ids
+    finally:
+        conn.close()

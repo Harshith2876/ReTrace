@@ -74,7 +74,7 @@ def test_ollama_extractor_downscales_512px_passes_options_and_wipes_buffers(
     assert cfg.vlm_enabled is True
     assert cfg.vlm_model == "hf.co/ggml-org/SmolVLM2-256M-Video-Instruct-GGUF:Q8_0"
     assert cfg.vlm_max_dim == 512
-    assert cfg.vlm_max_calls_per_min == 3
+    assert cfg.vlm_max_calls_per_min == 5
     assert cfg.vlm_timeout_sec == 25.0
     assert cfg.vlm_pause_on_battery is True
 
@@ -295,18 +295,20 @@ def test_selective_vlm_routing_battery_and_cooldown() -> None:
     ok_bat, _ = should_run_vlm(myntra_uia, power_status=power_on_battery, config=cfg)
     assert ok_bat is False
 
-    # Per-minute cooldown (vlm_max_calls_per_min = 3)
+    # Per-minute cooldown (vlm_max_calls_per_min = 5)
     limiter = VLMCooldownTracker(max_calls_per_min=cfg.vlm_max_calls_per_min)
     t0 = 1000.0
     assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 1, record_if_allowed=True)[0] is True
     assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 5, record_if_allowed=True)[0] is True
     assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 10, record_if_allowed=True)[0] is True
-    # 4th call within 60s must be throttled
-    ok_4th, reason_4th = should_run_vlm(
+    assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 12, record_if_allowed=True)[0] is True
+    assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 15, record_if_allowed=True)[0] is True
+    # 6th call within 60s must be throttled
+    ok_6th, reason_6th = should_run_vlm(
         myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 20, record_if_allowed=True
     )
-    assert ok_4th is False
-    assert "cooldown" in reason_4th.lower()
+    assert ok_6th is False
+    assert "cooldown" in reason_6th.lower()
     # After 60s window expires from t0+1, slot re-opens
     assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 62, record_if_allowed=True)[0] is True
 

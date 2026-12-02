@@ -58,6 +58,9 @@ def cmd_search(
             window_minutes=window_minutes,
             expand_neighbors=expand_neighbors,
         )
+        if result.query_plan is not None and result.query_plan.active_pills:
+            filter_summary = " \u2022 ".join(pill.label for pill in result.query_plan.active_pills)
+            print(f"Filters: {filter_summary}")
         if result.temporal_reference is not None:
             print(result.temporal_reference.banner_text())
 

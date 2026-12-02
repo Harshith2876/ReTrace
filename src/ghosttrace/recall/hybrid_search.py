@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from ghosttrace.config import IndexingConfig, RecallConfig, load_config
+from ghosttrace.recall.query_parser import QueryPlan, parse_query_plan
 from ghosttrace.recall.temporal_search import (
     ParsedTemporalQuery,
     TemporalAnchorInfo,
@@ -17,6 +18,7 @@ from ghosttrace.recall.temporal_search import (
     TemporalRelation,
     clean_timeline_title,
     compute_app_cue_boost,
+    extract_time_filter,
     format_reference_label,
     format_relative_delta,
     format_short_clock,
@@ -49,6 +51,7 @@ _LEGACY_NOISE_SQL = (
     "AND LOWER(TRIM(cap.window_title)) NOT IN ('program manager', 'task switching') "
     "AND NOT (LOWER(TRIM(cap.app_name)) = 'explorer.exe' AND TRIM(cap.window_title) = '')"
 )
+_BROWSER_APPS = frozenset({"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe"})
 
 
 def _is_legacy_shell_capture(capture: CaptureRecord) -> bool:
@@ -110,6 +113,7 @@ class SearchResult(BaseModel):
     next_window_minutes: int | None = None
     is_temporal: bool = False
     is_targeted_temporal: bool = False
+    query_plan: QueryPlan | None = None
 
 
 class HybridSearcher:
@@ -146,6 +150,7 @@ class HybridSearcher:
         max_ts_ms: int | None = None,
         exclude_capture_id: str | None = None,
         app_name: str | None = None,
+        domain_filter: str | None = None,
     ) -> list[tuple[str, str, ChunkType, str, float]]:
         """Return [(chunk_id, capture_id, chunk_type, content_text, cosine_score)] sorted desc."""
         query_vecs = self.embedder.embed([query])
@@ -175,6 +180,9 @@ class HybridSearcher:
         if app_name and app_name.strip():
             extra_clauses.append("AND LOWER(cap.app_name) = ?")
             params.append(app_name.strip().lower())
+        if domain_filter and domain_filter.strip():
+            extra_clauses.append("AND LOWER(COALESCE(cap.source_uri, '')) LIKE ?")
+            params.append(f"%{domain_filter.strip().lower()}%")
 
         extra_sql = " ".join(extra_clauses)
         rows = self.conn.execute(
@@ -230,6 +238,7 @@ class HybridSearcher:
         max_ts_ms: int | None = None,
         exclude_capture_id: str | None = None,
         app_name: str | None = None,
+        domain_filter: str | None = None,
     ) -> list[tuple[str, str, ChunkType, str]]:
         """Substring fallback across app_name, window_title, and chunk content_text."""
         tokens = [tok.lower() for tok in re.findall(r"[A-Za-z0-9_]+", query) if tok]
@@ -265,6 +274,9 @@ class HybridSearcher:
         if app_name and app_name.strip():
             extra_clauses.append("AND LOWER(cap.app_name) = ?")
             params.append(app_name.strip().lower())
+        if domain_filter and domain_filter.strip():
+            extra_clauses.append("AND LOWER(COALESCE(cap.source_uri, '')) LIKE ?")
+            params.append(f"%{domain_filter.strip().lower()}%")
 
         where_tokens = " OR ".join(clauses)
         extra_sql = " ".join(extra_clauses)
@@ -318,9 +330,14 @@ class HybridSearcher:
         max_results: int = 30,
         window_minutes: int = 30,
         app_name: str | None = None,
+        domain_filter: str | None = None,
         expand_neighbors: bool = True,
         include_deleted: bool = False,
         enable_temporal: bool = True,
+        now_ms: int | None = None,
+        min_ts_ms: int | None = None,
+        max_ts_ms: int | None = None,
+        dismissed_filters: set[str] | None = None,
     ) -> list[SearchHit]:
         """Run relational temporal search (when applicable) or hybrid BM25 + vector search."""
         return self.search_with_metadata(
@@ -329,10 +346,67 @@ class HybridSearcher:
             max_results=max_results,
             window_minutes=window_minutes,
             app_name=app_name,
+            domain_filter=domain_filter,
             expand_neighbors=expand_neighbors,
             include_deleted=include_deleted,
             enable_temporal=enable_temporal,
+            now_ms=now_ms,
+            min_ts_ms=min_ts_ms,
+            max_ts_ms=max_ts_ms,
+            dismissed_filters=dismissed_filters,
         ).hits
+
+    def _pure_filter_fast_path(
+        self,
+        *,
+        limit: int,
+        app_name: str | None,
+        domain_filter: str | None,
+        min_ts_ms: int | None,
+        max_ts_ms: int | None,
+        expand_neighbors: bool,
+        include_deleted: bool,
+    ) -> list[SearchHit]:
+        """Execute O(log N) keyset timeline query when no keyword/vector terms exist."""
+        page = list_timeline_cursor(
+            self.conn,
+            app_name=app_name,
+            domain_filter=domain_filter,
+            min_captured_at_ms=min_ts_ms,
+            max_captured_at_ms=max_ts_ms,
+            limit=limit,
+            collapse_consecutive=True,
+        )
+        hits: list[SearchHit] = []
+        for idx, cap in enumerate(page.items):
+            chunks = self._fetch_primary_chunks_for_capture(cap.capture_id)
+            prev_cap = (
+                self._fetch_capture(cap.prev_capture_id, include_deleted=include_deleted)
+                if expand_neighbors
+                else None
+            )
+            next_cap = (
+                self._fetch_capture(cap.next_capture_id, include_deleted=include_deleted)
+                if expand_neighbors
+                else None
+            )
+            snippet_text = (
+                clean_snippet(chunks[0].content_text)
+                if chunks
+                else clean_snippet(cap.window_title)
+            )
+            hits.append(
+                SearchHit(
+                    capture=cap,
+                    rrf_score=1.0 / (1.0 + idx),
+                    match_quality="exact",
+                    snippet=snippet_text,
+                    matched_chunks=chunks,
+                    prev_capture=prev_cap,
+                    next_capture=next_cap,
+                )
+            )
+        return hits
 
     def search_with_metadata(
         self,
@@ -342,11 +416,16 @@ class HybridSearcher:
         max_results: int = 30,
         window_minutes: int = 30,
         app_name: str | None = None,
+        domain_filter: str | None = None,
         expand_neighbors: bool = True,
         include_deleted: bool = False,
         enable_temporal: bool = True,
+        now_ms: int | None = None,
+        min_ts_ms: int | None = None,
+        max_ts_ms: int | None = None,
+        dismissed_filters: set[str] | None = None,
     ) -> SearchResult:
-        """Run relational temporal or standard hybrid search and return hits plus metadata."""
+        """Run relational temporal, pure-filter chronological, or SQL-prefiltered hybrid search."""
         cleaned = query.strip()
         self.last_temporal_anchor = None
         self.last_temporal_reference = None
@@ -356,48 +435,89 @@ class HybridSearcher:
             return SearchResult()
 
         top_limit = limit if limit is not None else max_results
-        if enable_temporal:
-            parsed = parse_temporal_query(cleaned)
-            if parsed is not None:
-                temporal_result = self._temporal_relational_search(
-                    parsed,
-                    limit=top_limit,
-                    window_minutes=window_minutes,
-                    app_name=app_name,
-                    expand_neighbors=expand_neighbors,
-                    include_deleted=include_deleted,
-                )
-                if temporal_result is not None:
-                    self.last_temporal_reference = temporal_result.temporal_reference
-                    self.last_temporal_anchor = temporal_result.temporal_reference
-                    self.last_window_minutes = temporal_result.window_minutes
-                    self.last_next_window_minutes = temporal_result.next_window_minutes
-                    return temporal_result
+        plan = parse_query_plan(
+            cleaned,
+            now_ms=now_ms,
+            dismissed_filters=dismissed_filters,
+        )
+        effective_app = app_name if (app_name and app_name.strip()) else plan.app_filter
+        effective_domain = domain_filter if (domain_filter and domain_filter.strip()) else plan.domain_filter
+        effective_min_ts = min_ts_ms if min_ts_ms is not None else plan.min_captured_at_ms
+        effective_max_ts = max_ts_ms if max_ts_ms is not None else plan.max_captured_at_ms
+
+        if enable_temporal and plan.temporal_relation is not None:
+            temporal_result = self._temporal_relational_search(
+                plan.temporal_relation,
+                limit=top_limit,
+                window_minutes=window_minutes,
+                app_name=effective_app,
+                expand_neighbors=expand_neighbors,
+                include_deleted=include_deleted,
+            )
+            if temporal_result is not None:
+                self.last_temporal_reference = temporal_result.temporal_reference
+                self.last_temporal_anchor = temporal_result.temporal_reference
+                self.last_window_minutes = temporal_result.window_minutes
+                self.last_next_window_minutes = temporal_result.next_window_minutes
+                return temporal_result.model_copy(update={"query_plan": plan})
+
+        has_any_filter = (
+            effective_min_ts is not None
+            or effective_max_ts is not None
+            or (effective_app is not None and bool(effective_app.strip()))
+            or (effective_domain is not None and bool(effective_domain.strip()))
+        )
+
+        # Pure-filter chronological fast path (zero BM25 / zero FastEmbed)
+        if not plan.fts_query and not plan.vector_query:
+            if not has_any_filter:
+                return SearchResult(hits=[], query_plan=plan)
+            hits = self._pure_filter_fast_path(
+                limit=top_limit,
+                app_name=effective_app,
+                domain_filter=effective_domain,
+                min_ts_ms=effective_min_ts,
+                max_ts_ms=effective_max_ts,
+                expand_neighbors=expand_neighbors,
+                include_deleted=include_deleted,
+            )
+            return SearchResult(hits=hits, query_plan=plan)
 
         hits = self._standard_search(
-            cleaned,
+            plan.fts_query,
+            vector_query=plan.vector_query or plan.fts_query,
             limit=top_limit,
-            app_name=app_name,
+            app_name=effective_app,
+            domain_filter=effective_domain,
             expand_neighbors=expand_neighbors,
             include_deleted=include_deleted,
+            min_ts_ms=effective_min_ts,
+            max_ts_ms=effective_max_ts,
+            browser_hint=plan.browser_hint,
         )
-        return SearchResult(hits=hits)
+        return SearchResult(hits=hits, query_plan=plan)
 
     def _standard_search(
         self,
         cleaned: str,
         *,
         limit: int,
+        vector_query: str | None = None,
         app_name: str | None = None,
+        domain_filter: str | None = None,
         expand_neighbors: bool = True,
         include_deleted: bool = False,
         app_cue_query: str | None = None,
+        min_ts_ms: int | None = None,
+        max_ts_ms: int | None = None,
+        browser_hint: bool = False,
     ) -> list[SearchHit]:
         top_limit = limit
         k = self.config.rrf_k
         bm25_pool = max(self.config.bm25_top_k, top_limit * 3)
         vector_pool = max(self.config.vector_top_k, top_limit * 3)
 
+        vec_text = (vector_query if vector_query is not None else cleaned).strip()
         fts_query = _sanitize_fts_query(cleaned)
         bm25_rows = (
             search_chunks_fts(
@@ -405,22 +525,39 @@ class HybridSearcher:
                 fts_query,
                 limit=bm25_pool,
                 include_deleted=include_deleted,
+                min_ts_ms=min_ts_ms,
+                max_ts_ms=max_ts_ms,
                 app_name=app_name,
+                domain_filter=domain_filter,
             )
             if fts_query
             else []
         )
-        vec_rows = self._vector_search(
-            cleaned,
-            limit=vector_pool,
-            include_deleted=include_deleted,
-            app_name=app_name,
+        vec_rows = (
+            self._vector_search(
+                vec_text,
+                limit=vector_pool,
+                include_deleted=include_deleted,
+                min_ts_ms=min_ts_ms,
+                max_ts_ms=max_ts_ms,
+                app_name=app_name,
+                domain_filter=domain_filter,
+            )
+            if vec_text
+            else []
         )
-        like_rows = self._like_search(
-            cleaned,
-            limit=bm25_pool,
-            include_deleted=include_deleted,
-            app_name=app_name,
+        like_rows = (
+            self._like_search(
+                cleaned,
+                limit=bm25_pool,
+                include_deleted=include_deleted,
+                min_ts_ms=min_ts_ms,
+                max_ts_ms=max_ts_ms,
+                app_name=app_name,
+                domain_filter=domain_filter,
+            )
+            if cleaned
+            else []
         )
 
         chunk_meta: dict[str, dict] = {}
@@ -501,14 +638,17 @@ class HybridSearcher:
                 capture_best_score[cap_id] = rrf_score
 
         hydrated_caps: dict[str, CaptureRecord] = {}
-        if app_cue_query:
+        if app_cue_query or (browser_hint and not app_name):
             for cap_id in list(capture_best_score.keys()):
                 cap = self._fetch_capture(cap_id, include_deleted=include_deleted)
                 if cap is not None and not _is_legacy_shell_capture(cap):
                     hydrated_caps[cap_id] = cap
-                    capture_best_score[cap_id] += compute_app_cue_boost(
-                        app_cue_query, cap.app_name, cap.window_title
-                    )
+                    if app_cue_query:
+                        capture_best_score[cap_id] += compute_app_cue_boost(
+                            app_cue_query, cap.app_name, cap.window_title
+                        )
+                    if browser_hint and not app_name and cap.app_name.strip().lower() in _BROWSER_APPS:
+                        capture_best_score[cap_id] += 0.015
 
         ranked_capture_ids = sorted(
             capture_best_score.keys(),
@@ -536,6 +676,13 @@ class HybridSearcher:
             )
             if capture is None or _is_legacy_shell_capture(capture):
                 continue
+            if min_ts_ms is not None and capture.captured_at_ms < min_ts_ms:
+                continue
+            if max_ts_ms is not None and capture.captured_at_ms > max_ts_ms:
+                continue
+            if domain_filter and domain_filter.strip():
+                if domain_filter.strip().lower() not in (capture.source_uri or "").lower():
+                    continue
 
             title_key = (capture.window_title or "").strip().lower()
             uri_key = (capture.source_uri or "").strip().lower()

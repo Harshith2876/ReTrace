@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from datetime import datetime
+import time
+from datetime import datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel
@@ -77,6 +78,34 @@ _FILLER_VERBS_RE = re.compile(
 )
 
 _NON_TEMPORAL_PHRASES = frozenset({"after effects", "before and after"})
+
+_CONVERSATIONAL_STOPWORDS = frozenset(
+    {
+        "all",
+        "the",
+        "i",
+        "browsed",
+        "viewed",
+        "opened",
+        "saw",
+        "show",
+        "me",
+        "find",
+        "in",
+        "from",
+        "during",
+        "my",
+    }
+)
+
+_RELATIVE_TIME_WINDOW_RE = re.compile(
+    r"\b(?:(?:in|over|from|during)\s+the\s+)?(?:last|past)\s+(\d+)\s+"
+    r"(seconds?|secs?|minutes?|mins?|min|hours?|hrs?|hr|days?)\b",
+    re.IGNORECASE,
+)
+_THIS_MORNING_RE = re.compile(r"\b(?:from\s+|in\s+|during\s+)?this\s+morning\b", re.IGNORECASE)
+_YESTERDAY_RE = re.compile(r"\b(?:from\s+|on\s+)?yesterday\b", re.IGNORECASE)
+_TODAY_RE = re.compile(r"\b(?:from\s+|for\s+)?today\b", re.IGNORECASE)
 
 
 class TimelineItem(BaseModel):
@@ -368,6 +397,20 @@ def parse_temporal_query(query: str) -> ParsedTemporalQuery | None:
             )
 
     return None
+
+
+def extract_time_filter(
+    query: str,
+    now_ms: int | None = None,
+) -> tuple[str, int | None, int | None]:
+    """Parse natural-language time windows and strip conversational stopwords.
+
+    Returns ``(cleaned_query, min_captured_at_ms, max_captured_at_ms)``.
+    """
+    from ghosttrace.recall.query_parser import parse_query_plan
+
+    plan = parse_query_plan(query, now_ms=now_ms)
+    return plan.fts_query, plan.min_captured_at_ms, plan.max_captured_at_ms
 
 
 def list_around_cursor_page(

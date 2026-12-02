@@ -123,7 +123,7 @@ class VLMConfig(BaseModel):
     vlm_model: str = "hf.co/ggml-org/SmolVLM2-256M-Video-Instruct-GGUF:Q8_0"
     summary_model: str | None = "qwen2.5:0.5b"
     vlm_max_dim: int = 512
-    vlm_max_calls_per_min: int = 3
+    vlm_max_calls_per_min: int = 5
     vlm_timeout_sec: float = 25.0
     vlm_pause_on_battery: bool = True
     max_payload_bytes: int = 1800

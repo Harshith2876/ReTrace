@@ -441,10 +441,18 @@ class IngestionPipeline:
             if uia.open_tabs:
                 structured_payload["open_tabs"] = list(uia.open_tabs)
             if is_shopping_domain(resolved_source_uri):
+                uia_meta_text = "\n".join(
+                    p for p in (uia.window_title, uia.ui_text) if p and p.strip()
+                )
                 product_meta = extract_shopping_product_meta(
-                    "\n".join(p for p in (uia.window_title, uia.ui_text, ocr_text) if p),
+                    uia_meta_text,
                     resolved_source_uri,
                 )
+                if ocr_text and ocr_text.strip():
+                    ocr_meta = extract_shopping_product_meta(ocr_text, resolved_source_uri)
+                    for field in ("price", "mrp", "discount", "coupon"):
+                        if not product_meta.get(field) and ocr_meta.get(field):
+                            product_meta[field] = ocr_meta[field]
                 inherited_meta = get_latest_product_meta_for_uri(self.conn, resolved_source_uri)
                 for field in ("price", "mrp", "discount", "coupon"):
                     if not product_meta.get(field) and inherited_meta.get(field):
