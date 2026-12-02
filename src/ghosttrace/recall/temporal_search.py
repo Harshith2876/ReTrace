@@ -6,7 +6,7 @@ import re
 import sqlite3
 import time
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Literal, Sequence
 
 from pydantic import BaseModel
 
@@ -133,6 +133,22 @@ class TimelineWindow(BaseModel):
     after: list[TimelineItem]
 
 
+class TemporalOccurrence(BaseModel):
+    """Distinct clustered episode of a reference event across the timeline."""
+
+    occurrence_id: str
+    capture_id: str
+    start_ms: int
+    end_ms: int
+    anchor_ms: int
+    time_label: str
+    date_label: str = ""
+    clock_label: str = ""
+    app_name: str = ""
+    friendly_app: str = ""
+    window_title: str = ""
+
+
 class TemporalReferenceInfo(BaseModel):
     """Reference capture metadata attached to relational temporal search hits."""
 
@@ -149,6 +165,8 @@ class TemporalReferenceInfo(BaseModel):
     unsigned_delta: str = ""
     window_minutes: int | None = None
     is_targeted: bool = False
+    occurrence_id: str | None = None
+    occurrence_label: str | None = None
 
     @property
     def anchor_capture_id(self) -> str:
@@ -190,14 +208,31 @@ class TemporalReferenceInfo(BaseModel):
     def summary_label(self) -> str:
         return self.offset_pill_label()
 
-    def banner_text(self) -> str:
-        base = f'Showing results {self.relation} "{self.reference_label}" • {self.reference_time_label}'
-        if self.is_targeted and self.window_minutes is not None:
+    def banner_text(self, *, occurrence_count: int = 1, active_occurrence_id: str | None = None) -> str:
+        if occurrence_count > 1 and active_occurrence_id is None:
+            base = f'Showing results {self.relation} "{self.reference_label}" • {occurrence_count} episodes'
+        else:
+            time_part = self.occurrence_label or self.reference_time_label
+            base = f'Showing results {self.relation} "{self.reference_label}" • {time_part}'
+        if self.window_minutes is not None and (self.is_targeted or (occurrence_count > 1 and active_occurrence_id is None)):
             base += f" • within {format_window_label(self.window_minutes)}"
         return base
 
+    def section_header_text(self) -> str:
+        """Compact uppercase divider text for multi-occurrence Spotlight feed."""
+        if self.occurrence_label and "•" in self.occurrence_label:
+            date_part, clock_part = [p.strip() for p in self.occurrence_label.split("•", 1)]
+            return f'{date_part.upper()} • {self.relation.upper()} "{self.reference_label.upper()}" ({clock_part})'
+        return f'{self.relation.upper()} "{self.reference_label.upper()}" ({self.reference_time_label})'
+
+    def cli_section_header_text(self) -> str:
+        """Human-readable CLI episode header."""
+        lbl = self.occurrence_label or self.reference_time_label
+        return f'=== {lbl} — {self.relation.capitalize()} "{self.reference_label}" ==='
+
     def jump_button_text(self) -> str:
         target = self.short_label or self.reference_label
+        return f"Jump to {target}"
         return f"Jump to {target}"
 
 
@@ -321,6 +356,7 @@ def format_reference_label(
 ) -> str:
     """Build a clean, title-cased reference label from the user's searched phrase."""
     cleaned = _clean_temporal_clause(phrase)
+    cleaned = re.sub(r"\s+(?:song|track)$", "", cleaned, flags=re.IGNORECASE).strip()
     if not cleaned:
         fallback = clean_timeline_title(fallback_title, fallback_app)
         return truncate_label(fallback, max_chars=max_chars)
@@ -332,11 +368,94 @@ def format_short_reference_label(reference_label: str, max_chars: int = 24) -> s
     return truncate_label(reference_label, max_chars=max_chars)
 
 
+_SHORT_MONTH_ABBR = (
+    "",
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
+
+
 def format_short_clock(ts_ms: int) -> str:
     """Format epoch milliseconds into a compact local clock string like ``'7:31 PM'``."""
     dt = datetime.fromtimestamp(ts_ms / 1000.0)
     hour_12 = dt.strftime("%I").lstrip("0") or "12"
     return f"{hour_12}:{dt.strftime('%M %p')}"
+
+
+def format_occurrence_time_label(ts_ms: int) -> tuple[str, str, str]:
+    """Return ``(time_label, date_label, clock_label)`` like ``('Nov 30 • 7:30 PM', 'Nov 30', '7:30 PM')``."""
+    dt = datetime.fromtimestamp(ts_ms / 1000.0)
+    date_label = f"{_SHORT_MONTH_ABBR[dt.month]} {dt.day}"
+    clock_label = format_short_clock(ts_ms)
+    return f"{date_label} • {clock_label}", date_label, clock_label
+
+
+def cluster_reference_occurrences(
+    ref_hits: Sequence[tuple[CaptureRecord, float]],
+    *,
+    relation: TemporalRelation,
+    episode_gap_minutes: int = 20,
+    max_occurrences: int = 5,
+) -> list[TemporalOccurrence]:
+    """Cluster nearby matching reference captures into distinct episodes ordered newest-first."""
+    if not ref_hits:
+        return []
+
+    gap_ms = max(1, int(episode_gap_minutes)) * 60_000
+    chronological = sorted(ref_hits, key=lambda item: (item[0].captured_at_ms, item[0].capture_id))
+
+    clusters: list[list[tuple[CaptureRecord, float]]] = []
+    for cap, score in chronological:
+        if not clusters or (cap.captured_at_ms - clusters[-1][-1][0].captured_at_ms) > gap_ms:
+            clusters.append([(cap, score)])
+        else:
+            clusters[-1].append((cap, score))
+
+    occurrences: list[TemporalOccurrence] = []
+    for cluster in clusters:
+        start_ms = cluster[0][0].captured_at_ms
+        end_ms = cluster[-1][0].captured_at_ms
+        best_cap, _best_score = max(cluster, key=lambda item: (item[1], item[0].captured_at_ms))
+
+        if relation == "before":
+            boundary_cap = cluster[0][0]
+            boundary_ms = start_ms
+        elif relation == "after":
+            boundary_cap = cluster[-1][0]
+            boundary_ms = end_ms
+        else:
+            boundary_cap = best_cap
+            boundary_ms = best_cap.captured_at_ms
+
+        time_label, date_label, clock_label = format_occurrence_time_label(boundary_ms)
+        occurrences.append(
+            TemporalOccurrence(
+                occurrence_id=boundary_cap.capture_id,
+                capture_id=boundary_cap.capture_id,
+                start_ms=start_ms,
+                end_ms=end_ms,
+                anchor_ms=boundary_ms,
+                time_label=time_label,
+                date_label=date_label,
+                clock_label=clock_label,
+                app_name=boundary_cap.app_name,
+                friendly_app=friendly_app_label(boundary_cap.app_name),
+                window_title=clean_timeline_title(boundary_cap.window_title, boundary_cap.app_name),
+            )
+        )
+
+    occurrences.sort(key=lambda occ: (occ.anchor_ms, occ.capture_id), reverse=True)
+    return occurrences[: max(1, int(max_occurrences))]
 
 
 def _clean_temporal_clause(clause: str) -> str:

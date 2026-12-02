@@ -62,7 +62,12 @@ def cmd_search(
             filter_summary = " \u2022 ".join(pill.label for pill in result.query_plan.active_pills)
             print(f"Filters: {filter_summary}")
         if result.temporal_reference is not None:
-            print(result.temporal_reference.banner_text())
+            print(
+                result.temporal_reference.banner_text(
+                    occurrence_count=len(result.occurrences) if result.occurrences else 1,
+                    active_occurrence_id=result.active_occurrence_id,
+                )
+            )
 
         if not result.hits:
             print("No matching memories found.")
@@ -73,7 +78,14 @@ def cmd_search(
                 )
             return 0
 
+        is_multi_occ = len(result.occurrences) > 1 and result.active_occurrence_id is None
+        last_occ_id: str | None = None
         for idx, hit in enumerate(result.hits, start=1):
+            if is_multi_occ and hit.temporal_reference is not None:
+                occ_id = hit.temporal_reference.occurrence_id
+                if occ_id != last_occ_id:
+                    print(hit.temporal_reference.cli_section_header_text())
+                    last_occ_id = occ_id
             cap = hit.capture
             ts_str = format_timestamp_ms(cap.captured_at_ms)
             jump = resolve_jump_target(cap.source_uri, cap.source_locator, app_name=cap.app_name)

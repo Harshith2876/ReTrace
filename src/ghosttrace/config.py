@@ -259,6 +259,8 @@ class RecallConfig(BaseModel):
     vector_top_k: int = 20
     default_limit: int = 10
     min_semantic_score: float = 0.28
+    max_occurrences: int = 5
+    episode_gap_minutes: int = 20
 
 
 class UIConfig(BaseModel):

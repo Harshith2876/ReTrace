@@ -33,6 +33,7 @@ from ghosttrace.recall.source_jump import (
 from ghosttrace.recall.temporal_search import (
     ParsedTemporalQuery,
     TemporalAnchorInfo,
+    TemporalOccurrence,
     TemporalReferenceInfo,
     TemporalRelation,
     TimelineItem,
@@ -455,6 +456,8 @@ class SpotlightEntry(BaseModel):
     match_quality: str = "exact"
     captured_at_ms: int = 0
     temporal_anchor: TemporalAnchorInfo | None = None
+    occurrence_id: str | None = None
+    occurrence_label: str | None = None
 
     def format_lines(self) -> tuple[str, str]:
         """Return a concise two-line representation for headless inspection."""
@@ -600,6 +603,8 @@ def format_hit_to_entry(hit: SearchHit, *, full_text: str | None = None) -> Spot
         match_quality=hit.match_quality,
         captured_at_ms=cap.captured_at_ms,
         temporal_anchor=hit.temporal_anchor,
+        occurrence_id=hit.temporal_anchor.occurrence_id if hit.temporal_anchor is not None else None,
+        occurrence_label=hit.temporal_anchor.occurrence_label if hit.temporal_anchor is not None else None,
     )
 
 
@@ -627,6 +632,8 @@ class CardPaginationState(BaseModel):
     ranked_cache: list[SpotlightEntry] = Field(default_factory=list)
     has_more: bool = False
     temporal_reference: TemporalReferenceInfo | None = None
+    occurrences: list[TemporalOccurrence] = Field(default_factory=list)
+    active_occurrence_id: str | None = None
     window_minutes: int | None = None
     next_window_minutes: int | None = None
     cursor_ms: int | None = None
@@ -667,7 +674,9 @@ class CardPaginationState(BaseModel):
 
     def footer_summary_text(self) -> str:
         base = f"Showing {len(self.entries)} memories"
-        if self.mode == "temporal_targeted" and self.window_minutes is not None:
+        if self.window_minutes is not None and (
+            self.mode == "temporal_targeted" or (len(self.occurrences) > 1 and self.active_occurrence_id is None)
+        ):
             base += f" • within {format_window_label(self.window_minutes)}"
         return base
 
@@ -683,7 +692,9 @@ class CardPaginationState(BaseModel):
         return f"{self.max_rendered_cards}-card view limit reached • Narrow with search or app filters"
 
     def wider_button_text(self) -> str | None:
-        if self.mode == "temporal_targeted" and self.next_window_minutes is not None:
+        if self.next_window_minutes is not None and (
+            self.mode == "temporal_targeted" or (len(self.occurrences) > 1 and self.active_occurrence_id is None)
+        ):
             return f"Search wider ({format_window_label(self.next_window_minutes)})"
         return None
 
@@ -785,6 +796,7 @@ class SpotlightController:
         *,
         ref_cap: CaptureRecord | None,
         parsed: ParsedTemporalQuery | None,
+        occurrence: TemporalOccurrence | None = None,
     ) -> list[SpotlightEntry]:
         entries: list[SpotlightEntry] = []
         for cap in items:
@@ -795,6 +807,7 @@ class SpotlightController:
                     target_ms=cap.captured_at_ms,
                     window_minutes=None,
                     is_targeted=False,
+                    occurrence=occurrence,
                 )
                 if ref_cap is not None and parsed is not None
                 else None
@@ -812,6 +825,7 @@ class SpotlightController:
         max_rendered_cards: int | None = None,
         dismissed_filters: set[str] | None = None,
         now_ms: int | None = None,
+        selected_occurrence_id: str | None = None,
     ) -> CardPaginationState:
         """Initialize a paginated session across Empty Timeline, Temporal, or Standard Search."""
         cleaned = query.strip()
@@ -905,15 +919,64 @@ class SpotlightController:
             )
 
         if parsed is not None and not parsed.target_query:
-            # Mode 2: Pure Chronological Temporal Query (no 30-minute hard cutoff)
-            ref_hits = self.searcher._standard_search(
-                parsed.reference_query,
-                limit=3,
-                expand_neighbors=False,
-                app_cue_query=parsed.reference_query,
+            occurrences, cap_map = self.searcher._resolve_temporal_occurrences(
+                parsed,
+                min_ts_ms=plan.min_captured_at_ms,
+                max_ts_ms=plan.max_captured_at_ms,
+                domain_filter=plan.domain_filter,
             )
-            if ref_hits:
-                chosen_ref_cap = ref_hits[0].capture
+            if occurrences:
+                selected_occ = (
+                    next((o for o in occurrences if o.occurrence_id == selected_occurrence_id), None)
+                    if selected_occurrence_id is not None
+                    else None
+                )
+                # Multi-Occurrence "All" Mode: grouped descending feed
+                if len(occurrences) > 1 and selected_occ is None:
+                    result = self.searcher.search_with_metadata(
+                        cleaned,
+                        max_results=30,
+                        window_minutes=window_minutes,
+                        app_name=app_filter,
+                        expand_neighbors=self.config.expand_neighbors,
+                        enable_temporal=True,
+                        dismissed_filters=dismissed_filters,
+                        now_ms=now_ms,
+                        selected_occurrence_id=None,
+                    )
+                    self.last_temporal_reference = result.temporal_reference
+                    self.last_temporal_anchor = result.temporal_reference
+                    ranked_entries = [
+                        format_hit_to_entry(
+                            hit,
+                            full_text=self._fetch_capture_full_text(hit.capture.capture_id),
+                        )
+                        for hit in result.hits
+                    ]
+                    initial_entries = ranked_entries[:first_batch_limit]
+                    return CardPaginationState(
+                        mode="standard",
+                        query=cleaned,
+                        app_filter=effective_app,
+                        domain_filter=plan.domain_filter,
+                        min_ts_ms=plan.min_captured_at_ms,
+                        max_ts_ms=plan.max_captured_at_ms,
+                        query_plan=result.query_plan or plan,
+                        page_size=eff_page_size,
+                        max_rendered_cards=eff_max_cards,
+                        entries=initial_entries,
+                        ranked_cache=ranked_entries,
+                        has_more=len(ranked_entries) > len(initial_entries),
+                        temporal_reference=result.temporal_reference,
+                        occurrences=result.occurrences,
+                        active_occurrence_id=None,
+                        window_minutes=result.window_minutes,
+                        next_window_minutes=result.next_window_minutes,
+                    )
+
+                # Single-Occurrence Mode: keyset cursor pagination on chosen episode
+                chosen_occ = selected_occ if selected_occ is not None else occurrences[0]
+                chosen_ref_cap = cap_map[chosen_occ.capture_id]
                 chosen_entries: list[SpotlightEntry] = []
                 next_ms: int | None = None
                 next_id: str | None = None
@@ -921,58 +984,59 @@ class SpotlightController:
                 b_ms = b_id = a_ms = a_id = None
                 b_exh = a_exh = False
 
-                for ref_hit in ref_hits:
-                    cand_cap = ref_hit.capture
-                    if parsed.relation in {"before", "after"}:
-                        page = list_timeline_cursor(
-                            self.searcher.conn,
-                            app_name=app_filter,
-                            cursor_ms=cand_cap.captured_at_ms,
-                            cursor_id=cand_cap.capture_id,
-                            direction=parsed.relation,
-                            limit=first_batch_limit,
-                            collapse_consecutive=True,
+                if parsed.relation in {"before", "after"}:
+                    page = list_timeline_cursor(
+                        self.searcher.conn,
+                        app_name=app_filter,
+                        cursor_ms=chosen_occ.anchor_ms,
+                        cursor_id=chosen_occ.capture_id,
+                        direction=parsed.relation,
+                        limit=first_batch_limit,
+                        collapse_consecutive=True,
+                    )
+                    if page.items:
+                        chosen_entries = self._hydrate_chronological_items(
+                            page.items,
+                            ref_cap=chosen_ref_cap,
+                            parsed=parsed,
+                            occurrence=chosen_occ,
                         )
-                        if page.items:
-                            chosen_ref_cap = cand_cap
-                            chosen_entries = self._hydrate_chronological_items(
-                                page.items, ref_cap=cand_cap, parsed=parsed
-                            )
-                            next_ms = page.next_cursor_ms
-                            next_id = page.next_cursor_id
-                            has_more = page.has_more
-                            break
-                    else:
-                        around_page = list_around_cursor_page(
-                            self.searcher.conn,
-                            ref_ms=cand_cap.captured_at_ms,
-                            ref_id=cand_cap.capture_id,
-                            app_name=app_filter,
-                            limit=first_batch_limit,
-                            collapse_consecutive=True,
+                        next_ms = page.next_cursor_ms
+                        next_id = page.next_cursor_id
+                        has_more = page.has_more
+                else:
+                    around_page = list_around_cursor_page(
+                        self.searcher.conn,
+                        ref_ms=chosen_occ.anchor_ms,
+                        ref_id=chosen_occ.capture_id,
+                        app_name=app_filter,
+                        limit=first_batch_limit,
+                        collapse_consecutive=True,
+                    )
+                    if around_page.items:
+                        chosen_entries = self._hydrate_chronological_items(
+                            around_page.items,
+                            ref_cap=chosen_ref_cap,
+                            parsed=parsed,
+                            occurrence=chosen_occ,
                         )
-                        if around_page.items:
-                            chosen_ref_cap = cand_cap
-                            chosen_entries = self._hydrate_chronological_items(
-                                around_page.items, ref_cap=cand_cap, parsed=parsed
-                            )
-                            b_ms = around_page.next_before_ms
-                            b_id = around_page.next_before_id
-                            a_ms = around_page.next_after_ms
-                            a_id = around_page.next_after_id
-                            b_exh = around_page.before_exhausted
-                            a_exh = around_page.after_exhausted
-                            has_more = around_page.has_more
-                            break
+                        b_ms = around_page.next_before_ms
+                        b_id = around_page.next_before_id
+                        a_ms = around_page.next_after_ms
+                        a_id = around_page.next_after_id
+                        b_exh = around_page.before_exhausted
+                        a_exh = around_page.after_exhausted
+                        has_more = around_page.has_more
 
                 header_ref = self.searcher._build_temporal_ref_info(
                     chosen_ref_cap,
                     parsed=parsed,
                     target_ms=chosen_entries[0].captured_at_ms
                     if chosen_entries
-                    else chosen_ref_cap.captured_at_ms,
+                    else chosen_occ.anchor_ms,
                     window_minutes=None,
                     is_targeted=False,
+                    occurrence=chosen_occ,
                 )
                 self.last_temporal_reference = header_ref
                 self.last_temporal_anchor = header_ref
@@ -986,11 +1050,13 @@ class SpotlightController:
                     entries=chosen_entries,
                     has_more=has_more,
                     temporal_reference=header_ref,
+                    occurrences=occurrences,
+                    active_occurrence_id=chosen_occ.occurrence_id,
                     cursor_ms=next_ms,
                     cursor_id=next_id,
                     relation=parsed.relation,
-                    ref_ms=chosen_ref_cap.captured_at_ms,
-                    ref_id=chosen_ref_cap.capture_id,
+                    ref_ms=chosen_occ.anchor_ms,
+                    ref_id=chosen_occ.capture_id,
                     parsed_temporal=parsed,
                     around_before_ms=b_ms,
                     around_before_id=b_id,
@@ -1010,6 +1076,7 @@ class SpotlightController:
             enable_temporal=(parsed is not None and bool(parsed.target_query)),
             dismissed_filters=dismissed_filters,
             now_ms=now_ms,
+            selected_occurrence_id=selected_occurrence_id,
         )
         self.last_temporal_reference = result.temporal_reference
         self.last_temporal_anchor = result.temporal_reference
@@ -1037,6 +1104,8 @@ class SpotlightController:
             ranked_cache=ranked_entries,
             has_more=len(ranked_entries) > len(initial_entries),
             temporal_reference=result.temporal_reference,
+            occurrences=result.occurrences,
+            active_occurrence_id=result.active_occurrence_id,
             window_minutes=result.window_minutes,
             next_window_minutes=result.next_window_minutes,
         )
@@ -1555,8 +1624,10 @@ class SpotlightPopupApp:
         self._results_confirmed_for_query: bool = False
         self._dismissed_filters: set[str] = set()
         self._dismissed_query_text: str = ""
+        self._selected_occurrence_id: str | None = None
+        self._last_rendered_occ_id: str | None = None
         self._search_cv = threading.Condition()
-        self._pending_search: tuple[int, str, str | None, int, int, int, tuple[str, ...]] | None = None
+        self._pending_search: tuple[int, str, str | None, int, int, int, tuple[str, ...], str | None] | None = None
         self._heartbeat_id: str | None = None
         self._search_after_id: str | None = None
         self._search_thread = threading.Thread(
@@ -1778,7 +1849,7 @@ class SpotlightPopupApp:
         self._header_divider = tk.Frame(outer, bg=_BORDER_DEFAULT, height=1)
         self._header_divider.pack(fill="x")
 
-        # Sleek 1-line Temporal Context Banner (packed only when a relational temporal query matches)
+        # Sleek Temporal Context Banner + Occurrence Switcher Bar
         self.context_banner = tk.Frame(
             outer,
             bg=_BG_CARD,
@@ -1787,8 +1858,10 @@ class SpotlightPopupApp:
             padx=12,
             pady=5,
         )
+        self._context_top_row = tk.Frame(self.context_banner, bg=_BG_CARD)
+        self._context_top_row.pack(fill="x")
         self.context_lbl = tk.Label(
-            self.context_banner,
+            self._context_top_row,
             text="",
             bg=_BG_CARD,
             fg=_LINK_TEXT,
@@ -1798,7 +1871,7 @@ class SpotlightPopupApp:
         self.context_lbl.pack(side="left", fill="x", expand=True)
 
         self.jump_ref_btn = tk.Button(
-            self.context_banner,
+            self._context_top_row,
             text="Jump",
             command=self._on_jump_to_reference,
             bg=_BTN_SECONDARY_BG,
@@ -1814,6 +1887,8 @@ class SpotlightPopupApp:
             cursor="hand2",
         )
         self.jump_ref_btn.pack(side="right")
+
+        self.occurrence_bar = tk.Frame(self.context_banner, bg=_BG_CARD)
 
         # Responsive Draggable Split Body (vertical in Drawer mode, horizontal in Fullscreen)
         self.body = tk.Frame(outer, bg=_BG_ROOT, padx=12, pady=10)
@@ -2527,6 +2602,7 @@ class SpotlightPopupApp:
         self.query_var.set("")
         self._dismissed_filters.clear()
         self._dismissed_query_text = ""
+        self._selected_occurrence_id = None
         self._render_filter_pills(None)
         self.active_app_filter = None
         self._update_pill_styles()
@@ -2577,6 +2653,7 @@ class SpotlightPopupApp:
         current = self.query_var.get()
         if current != self._dismissed_query_text:
             self._dismissed_filters.clear()
+            self._selected_occurrence_id = None
             self._dismissed_query_text = current
 
     def _on_query_key_release(self, event: Any = None) -> None:
@@ -2607,13 +2684,55 @@ class SpotlightPopupApp:
                 pass
         self._search_after_id = self.root.after(220, lambda: self._perform_search(reset_window=True))
 
+    def _select_occurrence(self, occ_id: str | None) -> None:
+        self._selected_occurrence_id = occ_id
+        self._perform_search(reset_window=True)
+
     def _refresh_context_banner(self) -> None:
         ref = self._pagination.temporal_reference or self.controller.last_temporal_reference
         if ref is None:
             self.context_banner.pack_forget()
             return
-        self.context_lbl.configure(text=ref.banner_text())
+
+        occs = self._pagination.occurrences
+        active_occ_id = self._pagination.active_occurrence_id
+        self.context_lbl.configure(
+            text=ref.banner_text(
+                occurrence_count=len(occs) if occs else 1,
+                active_occurrence_id=active_occ_id,
+            )
+        )
         self.jump_ref_btn.configure(text=ref.jump_button_text())
+
+        for child in self.occurrence_bar.winfo_children():
+            child.destroy()
+        if len(occs) > 1:
+            self.occurrence_bar.pack(fill="x", pady=(6, 0))
+            pill_specs: list[tuple[str | None, str]] = [(None, f"All ({len(occs)})")]
+            for occ in occs[:5]:
+                pill_specs.append((occ.occurrence_id, occ.time_label))
+            for occ_key, label in pill_specs:
+                is_active = occ_key == active_occ_id
+                btn = self.tk.Button(
+                    self.occurrence_bar,
+                    text=label,
+                    command=lambda k=occ_key: self._select_occurrence(k),
+                    bg=_PILL_ACTIVE_BG if is_active else _PILL_BG,
+                    fg=_PILL_ACTIVE_FG if is_active else _TEXT_MUTED,
+                    activebackground=_BTN_PRIMARY_HOVER if is_active else _BTN_SECONDARY_HOVER,
+                    activeforeground=_PILL_ACTIVE_FG if is_active else _TEXT_PRIMARY,
+                    highlightbackground=_BORDER_DEFAULT,
+                    highlightthickness=1,
+                    relief="flat",
+                    font=("Segoe UI", 8, "bold" if is_active else "normal"),
+                    padx=8,
+                    pady=1,
+                    cursor="hand2",
+                )
+                btn.pack(side="left", padx=(0, 6))
+        else:
+            self.occurrence_bar.pack_forget()
+
         if not self.context_banner.winfo_manager():
             self.context_banner.pack(fill="x", before=self.body)
 
@@ -2755,6 +2874,7 @@ class SpotlightPopupApp:
         page_size = self.ui_config.timeline_page_size
         max_cards = self.ui_config.max_rendered_cards
         dismissed_snap = tuple(sorted(self._dismissed_filters))
+        occ_id = self._selected_occurrence_id
 
         self._search_gen += 1
         gen = self._search_gen
@@ -2772,6 +2892,7 @@ class SpotlightPopupApp:
                 page_size,
                 max_cards,
                 dismissed_snap,
+                occ_id,
             )
             self._search_cv.notify_all()
 
@@ -2787,7 +2908,7 @@ class SpotlightPopupApp:
                 self._pending_search = None
 
             assert task is not None
-            gen, query, app_filter, win_min, page_size, max_cards, dismissed_snap = task
+            gen, query, app_filter, win_min, page_size, max_cards, dismissed_snap, occ_id = task
             if self._destroyed or gen != self._search_gen:
                 continue
 
@@ -2819,6 +2940,7 @@ class SpotlightPopupApp:
                     page_size=page_size,
                     max_rendered_cards=max_cards,
                     dismissed_filters=set(dismissed_snap) if dismissed_snap else None,
+                    selected_occurrence_id=occ_id,
                 )
                 temporal_ref = worker_ctrl.last_temporal_reference
             except Exception:
@@ -2868,6 +2990,7 @@ class SpotlightPopupApp:
             page_size=self.ui_config.timeline_page_size,
             max_rendered_cards=self.ui_config.max_rendered_cards,
             dismissed_filters=set(self._dismissed_filters) if self._dismissed_filters else None,
+            selected_occurrence_id=self._selected_occurrence_id,
         )
         self._rendered_search_gen = gen
         self._pagination = state
@@ -2899,6 +3022,7 @@ class SpotlightPopupApp:
             child.destroy()
         self._card_frames.clear()
         self._footer_frame = None
+        self._last_rendered_occ_id = None
 
     def _render_footer(self) -> None:
         if self._footer_frame is not None:
@@ -3273,6 +3397,33 @@ class SpotlightPopupApp:
         self._bind_mousewheel_recursive(card)
         return card
 
+    def _build_occurrence_divider(self, header_text: str) -> None:
+        div = self.tk.Frame(self.cards_frame, bg=_BG_ROOT, pady=4)
+        div.pack(fill="x", pady=(6, 2))
+        self.tk.Label(
+            div,
+            text=header_text,
+            bg=_BG_ROOT,
+            fg=_TEXT_MUTED,
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+        ).pack(side="left")
+        self.tk.Frame(div, bg=_BORDER_DEFAULT, height=1).pack(
+            side="left", fill="x", expand=True, padx=(8, 0)
+        )
+        self._bind_mousewheel_recursive(div)
+
+    def _maybe_render_occurrence_divider(self, entry: SpotlightEntry) -> None:
+        if (
+            len(self._pagination.occurrences) > 1
+            and self._pagination.active_occurrence_id is None
+            and entry.temporal_anchor is not None
+        ):
+            occ_id = entry.temporal_anchor.occurrence_id
+            if occ_id != self._last_rendered_occ_id:
+                self._build_occurrence_divider(entry.temporal_anchor.section_header_text())
+                self._last_rendered_occ_id = occ_id
+
     def _append_cards_batch(self, new_entries: list[SpotlightEntry], *, start_idx: int) -> None:
         if self._footer_frame is not None:
             try:
@@ -3283,6 +3434,7 @@ class SpotlightPopupApp:
 
         card_wrap = self._current_wrap_width()
         for offset, entry in enumerate(new_entries):
+            self._maybe_render_occurrence_divider(entry)
             card = self._build_card(start_idx + offset, entry, card_wrap)
             self._card_frames.append(card)
         self._render_footer()
@@ -3295,6 +3447,7 @@ class SpotlightPopupApp:
         self._clear_cards_ui()
         card_wrap = self._current_wrap_width()
         for idx, entry in enumerate(self.entries):
+            self._maybe_render_occurrence_divider(entry)
             self._card_frames.append(self._build_card(idx, entry, card_wrap))
         self._render_footer()
 

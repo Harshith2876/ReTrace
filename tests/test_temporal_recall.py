@@ -815,3 +815,143 @@ def test_extract_time_filter_and_conversational_stopword_stripping(tmp_path: Pat
         assert "old_shirt" not in hit_ids
     finally:
         conn.close()
+
+
+def test_multi_occurrence_episode_clustering_all_mode_switcher_and_cli(tmp_path: Path, capsys) -> None:
+    from datetime import datetime
+
+    nov30_play_start = int(datetime(2026, 11, 30, 19, 30, 0).timestamp() * 1000)
+    dec02_play_start = int(datetime(2026, 12, 2, 13, 0, 0).timestamp() * 1000)
+
+    db_path = tmp_path / "multi_occ.sqlite3"
+    conn = init_db(db_path)
+    try:
+        tracker = SessionTracker(conn)
+        indexer = CaptureIndexer(conn, config=IndexingConfig(embedding_dim=64))
+
+        # Nov 30: pre-song capture -> 3 consecutive Zara Zara captures (1m apart) -> post-song terminal error
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="nov30_before",
+            app_name="chrome.exe",
+            window_title="Roadster Shirts - Myntra",
+            ts_ms=nov30_play_start - 5 * 60_000,
+            text="Browsing olive shirts before song on Nov 30",
+            source_uri="https://www.myntra.com/shirts/nov30",
+        )
+        for i in range(3):
+            _add_capture(
+                conn,
+                tracker,
+                indexer,
+                capture_id=f"nov30_zara_{i}",
+                app_name="Spotify.exe",
+                window_title="Zara Zara - Spotify",
+                ts_ms=nov30_play_start + i * 60_000,
+                text=f"Playing Zara Zara song frame {i} on Spotify",
+            )
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="nov30_after_err",
+            app_name="Code.exe",
+            window_title="PowerShell - VS Code",
+            ts_ms=nov30_play_start + 6 * 60_000,
+            text="terminal error ValueError in parser on Nov 30",
+        )
+
+        # Dec 2: pre-song capture -> Zara Zara play -> post-song terminal error
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="dec02_before",
+            app_name="chrome.exe",
+            window_title="GitHub PR #42 - Chrome",
+            ts_ms=dec02_play_start - 4 * 60_000,
+            text="Reviewing GitHub PR before song on Dec 2",
+            source_uri="https://github.com/org/repo/pull/42",
+        )
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="dec02_zara_0",
+            app_name="Spotify.exe",
+            window_title="Zara Zara - Spotify",
+            ts_ms=dec02_play_start,
+            text="Playing Zara Zara song on Spotify Dec 2",
+        )
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="dec02_after_err",
+            app_name="windowsterminal.exe",
+            window_title="Terminal",
+            ts_ms=dec02_play_start + 3 * 60_000,
+            text="terminal error KeyError in search on Dec 2",
+        )
+
+        searcher = HybridSearcher(conn, embedder=indexer.embedder)
+
+        # 1. "before zara zara song" clusters 3 Nov 30 frames into 1 episode -> 2 distinct episodes (Dec 2 first, Nov 30 second)
+        res_all = searcher.search_with_metadata("before zara zara song")
+        assert len(res_all.occurrences) == 2
+        assert res_all.occurrences[0].date_label == "Dec 2"
+        assert res_all.occurrences[1].date_label == "Nov 30"
+        assert res_all.active_occurrence_id is None
+
+        hit_ids_all = [h.capture.capture_id for h in res_all.hits]
+        # Must include both Dec 2 and Nov 30 pre-song captures, newest episode first, with zero song-frame leakage
+        assert hit_ids_all.index("dec02_before") < hit_ids_all.index("nov30_before")
+        for i in range(3):
+            assert f"nov30_zara_{i}" not in hit_ids_all
+        assert "dec02_zara_0" not in hit_ids_all
+
+        # 2. Selecting Nov 30 occurrence switches cleanly to single-occurrence cursor pagination for Nov 30 only
+        nov30_occ_id = res_all.occurrences[1].occurrence_id
+        ctrl = SpotlightController(searcher)
+        st_nov30 = ctrl.start_paginated_query(
+            "before zara zara song",
+            selected_occurrence_id=nov30_occ_id,
+        )
+        assert st_nov30.mode == "temporal_chronological"
+        assert st_nov30.active_occurrence_id == nov30_occ_id
+        nov30_ids = [e.capture_id for e in st_nov30.entries]
+        assert "nov30_before" in nov30_ids
+        assert "dec02_before" not in nov30_ids
+
+        # 3. QueryPlan composition: "before zara zara on nov 30" filters occurrences strictly to Nov 30
+        res_nov30_only = searcher.search_with_metadata(
+            "before zara zara on nov 30",
+            now_ms=dec02_play_start + 3600_000,
+        )
+        assert len(res_nov30_only.occurrences) == 1
+        assert res_nov30_only.occurrences[0].date_label == "Nov 30"
+        assert "nov30_before" in [h.capture.capture_id for h in res_nov30_only.hits]
+        assert "dec02_before" not in [h.capture.capture_id for h in res_nov30_only.hits]
+
+        # 4. Targeted multi-occurrence: "terminal error after zara zara" returns Dec 2 error first, then Nov 30 error
+        res_targeted = searcher.search_with_metadata("terminal error after zara zara")
+        assert len(res_targeted.occurrences) == 2
+        targeted_ids = [h.capture.capture_id for h in res_targeted.hits]
+        assert targeted_ids == ["dec02_after_err", "nov30_after_err"]
+        assert res_targeted.hits[0].temporal_anchor is not None
+        assert res_targeted.hits[0].temporal_anchor.occurrence_label == res_targeted.occurrences[0].time_label
+        assert res_targeted.hits[1].temporal_anchor is not None
+        assert res_targeted.hits[1].temporal_anchor.occurrence_label == res_targeted.occurrences[1].time_label
+    finally:
+        conn.close()
+
+    # 5. CLI prints grouped episode headers in descending order without "anchor"
+    rc = cli.main(["--db", str(db_path), "search", "before zara zara song"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "anchor" not in out.lower()
+    assert "Dec 2 •" in out
+    assert "Nov 30 •" in out
+    assert out.index("Dec 2 •") < out.index("Nov 30 •")
