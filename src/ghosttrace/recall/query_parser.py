@@ -84,6 +84,13 @@ _FTS_STOPWORDS = frozenset(
         "using",
         "had",
         "have",
+        "ago",
+        "month",
+        "months",
+        "week",
+        "weeks",
+        "day",
+        "days",
     }
 )
 
@@ -110,6 +117,14 @@ _RELATIVE_DURATION_RE = re.compile(
     r"(seconds?|secs?|minutes?|mins?|min|hours?|hrs?|hr|days?|m|h|d|s)\b",
     re.IGNORECASE,
 )
+_AGO_DURATION_RE = re.compile(
+    r"\b(\d+)\s*(seconds?|secs?|minutes?|mins?|min|hours?|hrs?|hr|days?|weeks?)\s+ago\b",
+    re.IGNORECASE,
+)
+_LAST_WEEK_RE = re.compile(r"\b(?:in\s+|from\s+|during\s+)?last\s+week\b", re.IGNORECASE)
+_THIS_WEEK_RE = re.compile(r"\b(?:in\s+|from\s+|during\s+)?this\s+week\b", re.IGNORECASE)
+_LAST_MONTH_RE = re.compile(r"\b(?:in\s+|from\s+|during\s+)?last\s+month\b", re.IGNORECASE)
+_THIS_MONTH_RE = re.compile(r"\b(?:in\s+|from\s+|during\s+)?this\s+month\b", re.IGNORECASE)
 _LAST_NIGHT_RE = re.compile(r"\b(?:from\s+|during\s+|on\s+)?last\s+night\b", re.IGNORECASE)
 _THIS_MORNING_RE = re.compile(r"\b(?:in\s+|during\s+|from\s+)?this\s+morning\b", re.IGNORECASE)
 _THIS_AFTERNOON_RE = re.compile(r"\b(?:in\s+|during\s+|from\s+)?this\s+afternoon\b", re.IGNORECASE)
@@ -225,6 +240,61 @@ def _extract_time_range(
     now_dt = datetime.fromtimestamp(effective_now / 1000.0)
     today_start = now_dt.replace(hour=0, minute=0, second=0, microsecond=0)
 
+    m_ago = _AGO_DURATION_RE.search(text)
+    if m_ago:
+        amount = max(1, int(m_ago.group(1)))
+        unit = m_ago.group(2).lower()
+        if unit.startswith("d"):
+            target_day = today_start - timedelta(days=amount)
+            day_end = target_day + timedelta(days=1)
+            label = f"{amount} day ago" if amount == 1 else f"{amount} days ago"
+            return (
+                _strip_span(text, m_ago.start(), m_ago.end()),
+                int(target_day.timestamp() * 1000),
+                int(day_end.timestamp() * 1000) - 1,
+                label,
+            )
+        if unit.startswith("w"):
+            this_monday = today_start - timedelta(days=today_start.weekday())
+            target_monday = this_monday - timedelta(weeks=amount)
+            target_end = target_monday + timedelta(days=7)
+            label = f"{amount} week ago" if amount == 1 else f"{amount} weeks ago"
+            return (
+                _strip_span(text, m_ago.start(), m_ago.end()),
+                int(target_monday.timestamp() * 1000),
+                int(target_end.timestamp() * 1000) - 1,
+                label,
+            )
+        if unit.startswith("h"):
+            center = effective_now - amount * 3_600_000
+            tolerance = 30 * 60_000
+            label = f"{amount} hour ago" if amount == 1 else f"{amount} hours ago"
+            return (
+                _strip_span(text, m_ago.start(), m_ago.end()),
+                center - tolerance,
+                center + tolerance,
+                label,
+            )
+        if unit.startswith("m"):
+            center = effective_now - amount * 60_000
+            tolerance = 15 * 60_000
+            label = f"{amount} min ago" if amount == 1 else f"{amount} mins ago"
+            return (
+                _strip_span(text, m_ago.start(), m_ago.end()),
+                center - tolerance,
+                center + tolerance,
+                label,
+            )
+        center = effective_now - amount * 1000
+        tolerance = 60_000
+        label = f"{amount} sec ago" if amount == 1 else f"{amount} secs ago"
+        return (
+            _strip_span(text, m_ago.start(), m_ago.end()),
+            center - tolerance,
+            center + tolerance,
+            label,
+        )
+
     m_rel = _RELATIVE_DURATION_RE.search(text)
     if m_rel:
         amount = max(1, int(m_rel.group(1)))
@@ -246,6 +316,52 @@ def _extract_time_range(
             effective_now - delta_ms,
             effective_now,
             label,
+        )
+
+    m_last_month = _LAST_MONTH_RE.search(text)
+    if m_last_month:
+        if today_start.month == 1:
+            prev_year, prev_month = today_start.year - 1, 12
+        else:
+            prev_year, prev_month = today_start.year, today_start.month - 1
+        prev_start = datetime(prev_year, prev_month, 1, 0, 0, 0, 0)
+        cur_start = datetime(today_start.year, today_start.month, 1, 0, 0, 0, 0)
+        return (
+            _strip_span(text, m_last_month.start(), m_last_month.end()),
+            int(prev_start.timestamp() * 1000),
+            int(cur_start.timestamp() * 1000) - 1,
+            "Last month",
+        )
+
+    m_this_month = _THIS_MONTH_RE.search(text)
+    if m_this_month:
+        cur_start = datetime(today_start.year, today_start.month, 1, 0, 0, 0, 0)
+        return (
+            _strip_span(text, m_this_month.start(), m_this_month.end()),
+            int(cur_start.timestamp() * 1000),
+            effective_now,
+            "This month",
+        )
+
+    m_last_week = _LAST_WEEK_RE.search(text)
+    if m_last_week:
+        this_monday = today_start - timedelta(days=today_start.weekday())
+        last_monday = this_monday - timedelta(days=7)
+        return (
+            _strip_span(text, m_last_week.start(), m_last_week.end()),
+            int(last_monday.timestamp() * 1000),
+            int(this_monday.timestamp() * 1000) - 1,
+            "Last week",
+        )
+
+    m_this_week = _THIS_WEEK_RE.search(text)
+    if m_this_week:
+        this_monday = today_start - timedelta(days=today_start.weekday())
+        return (
+            _strip_span(text, m_this_week.start(), m_this_week.end()),
+            int(this_monday.timestamp() * 1000),
+            effective_now,
+            "This week",
         )
 
     m_night = _LAST_NIGHT_RE.search(text)

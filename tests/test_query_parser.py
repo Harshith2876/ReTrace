@@ -366,3 +366,106 @@ def test_word_boundary_highlighting_and_cli_filter_summary(tmp_path: Path, capsy
     out = capsys.readouterr().out
     assert "Filters: Last 30 min" in out
     assert "Myntra" in out
+
+
+def test_ago_and_month_week_query_plan_and_exclusion(tmp_path: Path) -> None:
+    now_dt = datetime(2026, 12, 2, 12, 0, 0)
+    now_ms = int(now_dt.timestamp() * 1000)
+
+    # 1. "shirts 2 days ago" on Dec 2 -> Nov 30 00:00:00 - 23:59:59.999
+    p_2d = parse_query_plan("shirts 2 days ago", now_ms=now_ms)
+    assert p_2d.fts_query == "shirts"
+    assert p_2d.vector_query == "shirts"
+    assert p_2d.time_label == "2 days ago"
+    assert p_2d.min_captured_at_ms == int(datetime(2026, 11, 30, 0, 0, 0).timestamp() * 1000)
+    assert p_2d.max_captured_at_ms == int(datetime(2026, 12, 1, 0, 0, 0).timestamp() * 1000) - 1
+    assert [(p.key, p.label) for p in p_2d.active_pills] == [("time", "2 days ago")]
+
+    # 2. "shirts last month" on Dec 2 -> Nov 1 00:00:00 - Nov 30 23:59:59.999
+    p_lm = parse_query_plan("shirts last month", now_ms=now_ms)
+    assert p_lm.fts_query == "shirts"
+    assert p_lm.vector_query == "shirts"
+    assert p_lm.time_label == "Last month"
+    assert p_lm.min_captured_at_ms == int(datetime(2026, 11, 1, 0, 0, 0).timestamp() * 1000)
+    assert p_lm.max_captured_at_ms == int(datetime(2026, 12, 1, 0, 0, 0).timestamp() * 1000) - 1
+    assert [(p.key, p.label) for p in p_lm.active_pills] == [("time", "Last month")]
+
+    # 3. "2 hours ago", "1 week ago", "this month", "last week", "this week"
+    p_2h = parse_query_plan("shirts 2 hours ago", now_ms=now_ms)
+    assert p_2h.fts_query == "shirts"
+    assert p_2h.time_label == "2 hours ago"
+    assert p_2h.min_captured_at_ms == now_ms - 2 * 3_600_000 - 30 * 60_000
+    assert p_2h.max_captured_at_ms == now_ms - 2 * 3_600_000 + 30 * 60_000
+
+    p_1w = parse_query_plan("notes 1 week ago", now_ms=now_ms)
+    assert p_1w.fts_query == "notes"
+    assert p_1w.time_label == "1 week ago"
+    # Dec 2, 2026 is Wednesday -> this week Monday is Nov 30 -> 1 week ago is Nov 23..Nov 29
+    assert p_1w.min_captured_at_ms == int(datetime(2026, 11, 23, 0, 0, 0).timestamp() * 1000)
+    assert p_1w.max_captured_at_ms == int(datetime(2026, 11, 30, 0, 0, 0).timestamp() * 1000) - 1
+
+    p_lw = parse_query_plan("notes last week", now_ms=now_ms)
+    assert p_lw.time_label == "Last week"
+    assert p_lw.min_captured_at_ms == p_1w.min_captured_at_ms
+    assert p_lw.max_captured_at_ms == p_1w.max_captured_at_ms
+
+    p_tw = parse_query_plan("notes this week", now_ms=now_ms)
+    assert p_tw.time_label == "This week"
+    assert p_tw.min_captured_at_ms == int(datetime(2026, 11, 30, 0, 0, 0).timestamp() * 1000)
+    assert p_tw.max_captured_at_ms == now_ms
+
+    p_tm = parse_query_plan("notes this month", now_ms=now_ms)
+    assert p_tm.time_label == "This month"
+    assert p_tm.min_captured_at_ms == int(datetime(2026, 12, 1, 0, 0, 0).timestamp() * 1000)
+    assert p_tm.max_captured_at_ms == now_ms
+
+    # 4. HybridSearcher strictly excludes Dec 2 captures for "shirts 2 days ago" & "shirts last month"
+    conn = init_db(tmp_path / "ago_month.sqlite3")
+    try:
+        tracker = SessionTracker(conn)
+        indexer = CaptureIndexer(conn, config=IndexingConfig(embedding_dim=64))
+
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="cap_nov10",
+            app_name="chrome.exe",
+            window_title="Winter Shirts - Myntra",
+            ts_ms=int(datetime(2026, 11, 10, 15, 0, 0).timestamp() * 1000),
+            text="Blue cotton shirts on Myntra",
+            source_uri="https://www.myntra.com/shirts/1",
+        )
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="cap_nov30",
+            app_name="chrome.exe",
+            window_title="Olive Shirts - Myntra",
+            ts_ms=int(datetime(2026, 11, 30, 18, 0, 0).timestamp() * 1000),
+            text="Olive casual shirts on Myntra",
+            source_uri="https://www.myntra.com/shirts/2",
+        )
+        _add_capture(
+            conn,
+            tracker,
+            indexer,
+            capture_id="cap_dec02",
+            app_name="chrome.exe",
+            window_title="Today Shirts - Myntra",
+            ts_ms=now_ms - 10 * 60_000,
+            text="New Dec 2 shirts on Myntra",
+            source_uri="https://www.myntra.com/shirts/3",
+        )
+
+        searcher = HybridSearcher(conn, embedder=indexer.embedder)
+        hits_2d = searcher.search("shirts 2 days ago", now_ms=now_ms)
+        assert [h.capture.capture_id for h in hits_2d] == ["cap_nov30"]
+
+        hits_lm = searcher.search("shirts last month", now_ms=now_ms)
+        ids_lm = {h.capture.capture_id for h in hits_lm}
+        assert ids_lm == {"cap_nov10", "cap_nov30"}
+        assert "cap_dec02" not in ids_lm
+    finally:
+        conn.close()

@@ -1043,3 +1043,100 @@ def test_spotlight_inspector_original_and_ai_summary_toggle(tmp_path) -> None:
             app.shutdown()
     finally:
         conn.close()
+
+
+def test_browser_tab_switch_prioritizes_omnibox_and_rejects_conflicting_product_id(tmp_path) -> None:
+    from ghosttrace.extractors.uia_windows import (
+        WindowsUIAProvider,
+        extract_url_from_text_fallback,
+        has_url_title_product_id_conflict,
+    )
+
+    class _ValuePat:
+        def __init__(self, value: str) -> None:
+            self.Value = value
+
+    class _FakeCtrl:
+        def __init__(self, value: str | None, *, exists: bool = True) -> None:
+            self._value = value
+            self._exists = exists
+
+        def Exists(self, _wait: float = 0.0, _interval: float = 0.0) -> bool:
+            return self._exists
+
+        def GetValuePattern(self):
+            return _ValuePat(self._value or "")
+
+    # When both Omnibox EditControl and stale DocumentControl exist during a tab switch,
+    # Omnibox EditControl (30083639) must win over stale DocumentControl (8717979).
+    class _WinTabSwitch:
+        def DocumentControl(self, **_kwargs):
+            return _FakeCtrl("https://www.myntra.com/shirts/old/8717979/buy")
+
+        def EditControl(self, **kwargs):
+            if kwargs.get("Name") == "Address and search bar":
+                return _FakeCtrl("https://www.myntra.com/shirts/new/30083639/buy")
+            return _FakeCtrl(None, exists=False)
+
+    url_pref, layer_pref = WindowsUIAProvider._extract_browser_url_layers_1_2(_WinTabSwitch())
+    assert url_pref == "https://www.myntra.com/shirts/new/30083639/buy"
+    assert layer_pref == "layer2_omnibox"
+
+    # Layer 3 text fallback must never attach a stale URL whose product ID conflicts with window_title
+    assert (
+        has_url_title_product_id_conflict(
+            "https://www.myntra.com/shirts/old/8717979/buy",
+            "Buy Roadster Men Olive Shirt - 30083639 | Myntra",
+        )
+        is True
+    )
+    assert (
+        extract_url_from_text_fallback(
+            "Old tab link myntra.com/shirts/old/8717979/buy",
+            window_title="Buy Roadster Men Olive Shirt - 30083639 | Myntra",
+        )
+        is None
+    )
+
+    # Pipeline must treat a mid-transition frame (title ID 30083639 vs URL ID 8717979) as unsettled
+    db_path = tmp_path / "tab_transition.sqlite3"
+    conn = init_db(db_path)
+    try:
+        cfg = load_config(db_path_override=db_path)
+        cfg.capture.settle_debounce_ms = 0
+        cfg.vlm.vlm_enabled = False
+
+        uia_stub = _UIAStub(
+            UIAContext(
+                app_name="chrome.exe",
+                window_title="Buy Roadster Men Olive Shirt - 30083639 | Myntra",
+                source_uri="https://www.myntra.com/shirts/old/8717979/buy",
+                ui_text="Roadster Men Olive Shirt ₹575",
+            )
+        )
+        pipeline = IngestionPipeline(
+            conn,
+            config=cfg,
+            frame_provider=_FrameProviderStub(_make_frame(99, 1000)),
+            uia_provider=uia_stub,
+        )
+
+        # Mid-transition tick is skipped as unsettled; nothing saved to SQLite
+        res_mid = pipeline.tick(timestamp_ms=1000)
+        assert res_mid.status == "debounced"
+        assert res_mid.frame_wiped is True
+        assert conn.execute("SELECT COUNT(*) FROM captures").fetchone()[0] == 0
+
+        # Once tab finishes rendering with matching product ID URL, it settles and indexes cleanly
+        uia_stub.ctx = UIAContext(
+            app_name="chrome.exe",
+            window_title="Buy Roadster Men Olive Shirt - 30083639 | Myntra",
+            source_uri="https://www.myntra.com/shirts/new/30083639/buy",
+            ui_text="Roadster Men Olive Shirt ₹575",
+        )
+        assert pipeline.tick(timestamp_ms=1100).status == "debounced"
+        res_ok = pipeline.tick(timestamp_ms=1200)
+        assert res_ok.status == "indexed"
+        assert res_ok.source_uri == "https://www.myntra.com/shirts/new/30083639/buy"
+    finally:
+        conn.close()

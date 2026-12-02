@@ -219,7 +219,50 @@ def _looks_like_url_or_domain(val: str) -> bool:
     return bool(_DOMAIN_PATH_RE.match(cleaned))
 
 
-def extract_url_from_text_fallback(text: str) -> str | None:
+_PRODUCT_ID_RE = re.compile(r"(?<![₹$#\d])\b(\d{5,})\b")
+_CURRENCY_PREFIX_ID_RE = re.compile(r"(?i)(?:₹|Rs\.?|INR|MRP|\$|#)\s*(\d{5,})\b")
+_URL_PRODUCT_ID_RE = re.compile(r"(?:^|[/=?&_-])(\d{5,})(?=$|[/&?#_-])")
+
+
+def _extract_title_product_ids(window_title: str | None) -> set[str]:
+    if not window_title or not window_title.strip():
+        return set()
+    currency_nums = set(_CURRENCY_PREFIX_ID_RE.findall(window_title))
+    return {m for m in _PRODUCT_ID_RE.findall(window_title) if m not in currency_nums}
+
+
+def _extract_url_product_ids(url: str | None) -> set[str]:
+    if not url or not url.strip():
+        return set()
+    raw = url.strip()
+    parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+    target = f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
+    return set(_URL_PRODUCT_ID_RE.findall(target))
+
+
+def has_url_title_product_id_conflict(
+    url: str | None,
+    window_title: str | None,
+    *,
+    strict_layer3: bool = False,
+) -> bool:
+    """Return True when ``window_title`` contains numeric product ID(s) conflicting with ``url``."""
+    if not url or not window_title:
+        return False
+    title_ids = _extract_title_product_ids(window_title)
+    if not title_ids:
+        return False
+    url_ids = _extract_url_product_ids(url)
+    if url_ids:
+        return not bool(title_ids & url_ids)
+    return strict_layer3
+
+
+def extract_url_from_text_fallback(
+    text: str,
+    *,
+    window_title: str | None = None,
+) -> str | None:
     """Layer 3 URL fallback: extract first valid non-internal URL or domain/path from text."""
     if not text:
         return None
@@ -227,6 +270,8 @@ def extract_url_from_text_fallback(text: str) -> str | None:
         candidate = match.group(0).rstrip(".,;:!?)\"'")
         normalized = normalize_browser_url(candidate)
         if normalized is not None:
+            if has_url_title_product_id_conflict(normalized, window_title, strict_layer3=True):
+                continue
             return normalized
     return None
 
@@ -539,7 +584,10 @@ class WindowsUIAProvider:
                 )
 
             if raw_uri is None and is_browser:
-                fallback_url = extract_url_from_text_fallback(f"{ui_text}\n{window_title}")
+                fallback_url = extract_url_from_text_fallback(
+                    f"{ui_text}\n{window_title}",
+                    window_title=window_title,
+                )
                 if fallback_url:
                     raw_uri = fallback_url
                     url_layer = "layer3_text"
@@ -837,13 +885,13 @@ class WindowsUIAProvider:
         win: object,
         auto_mod: object | None = None,
     ) -> tuple[str | None, str]:
-        """Run Layer 1 (DocumentControl) then Layer 2 (Omnibox EditControl)."""
-        doc_url = cls._extract_layer1_document_url(win, auto_mod=auto_mod)
-        if doc_url:
-            return doc_url, "layer1_document"
+        """Prioritize Omnibox EditControl (updated synchronously on tab switch) before DocumentControl."""
         omni_url = cls._extract_layer2_omnibox_url(win, auto_mod=auto_mod)
         if omni_url:
             return omni_url, "layer2_omnibox"
+        doc_url = cls._extract_layer1_document_url(win, auto_mod=auto_mod)
+        if doc_url:
+            return doc_url, "layer1_document"
         return None, "none"
 
     @classmethod

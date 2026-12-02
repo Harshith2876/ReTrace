@@ -25,6 +25,7 @@ from ghosttrace.extractors.uia_windows import (
     UIAProvider,
     WindowsUIAProvider,
     extract_url_from_text_fallback,
+    has_url_title_product_id_conflict,
 )
 from ghosttrace.extractors.vlm_runner import (
     NullVisionExtractor,
@@ -276,6 +277,20 @@ class IngestionPipeline:
                     frame_wiped=True,
                 )
 
+            if (
+                uia.app_name.strip().lower()
+                in {"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe"}
+                and has_url_title_product_id_conflict(uia.source_uri, uia.window_title)
+            ):
+                return TickResult(
+                    status="debounced",
+                    reason="Skipped unsettled mid-transition browser tab: window title product ID conflicts with URL.",
+                    app_name=uia.app_name,
+                    window_title=uia.window_title,
+                    source_uri=None,
+                    frame_wiped=True,
+                )
+
             # Stage 0: App allowlist check (empty list captures all apps)
             allowed_variants: set[str] = set()
             for app in self.config.capture.allowed_apps:
@@ -418,7 +433,10 @@ class IngestionPipeline:
                 and uia.app_name.strip().lower()
                 in {"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe"}
             ):
-                resolved_source_uri = extract_url_from_text_fallback(ocr_text)
+                resolved_source_uri = extract_url_from_text_fallback(
+                    ocr_text,
+                    window_title=uia.window_title,
+                )
 
             topic_hint = (
                 vlm_payload.visual_summary[:120]
