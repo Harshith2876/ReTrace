@@ -1257,6 +1257,77 @@ class WindowsHotkeyListener:
             self._thread.join(timeout=1.5)
 
 
+class _WidgetTooltip:
+    """Lightweight monochrome hover tooltip for compact icon buttons."""
+
+    def __init__(self, widget: Any, text: str) -> None:
+        self._widget = widget
+        self._text = text
+        self._after_id: str | None = None
+        self._tip_win: Any = None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self.hide, add="+")
+        widget.bind("<ButtonPress>", self.hide, add="+")
+
+    def set_text(self, text: str) -> None:
+        self._text = text
+        if self._tip_win is not None:
+            self.hide()
+
+    def _schedule(self, _event: Any = None) -> None:
+        self._cancel()
+        try:
+            self._after_id = self._widget.after(350, self._show)
+        except Exception:
+            pass
+
+    def _cancel(self) -> None:
+        if self._after_id is not None:
+            try:
+                self._widget.after_cancel(self._after_id)
+            except Exception:
+                pass
+            self._after_id = None
+
+    def _show(self) -> None:
+        self._after_id = None
+        if self._tip_win is not None:
+            return
+        try:
+            import tkinter as tk
+
+            x = self._widget.winfo_rootx() + 4
+            y = self._widget.winfo_rooty() + self._widget.winfo_height() + 4
+            win = tk.Toplevel(self._widget)
+            win.overrideredirect(True)
+            win.attributes("-topmost", True)
+            win.geometry(f"+{x}+{y}")
+            lbl = tk.Label(
+                win,
+                text=self._text,
+                bg=_PILL_BG,
+                fg=_TEXT_PRIMARY,
+                highlightbackground=_BORDER_DEFAULT,
+                highlightthickness=1,
+                font=("Segoe UI", 8),
+                padx=7,
+                pady=3,
+            )
+            lbl.pack()
+            self._tip_win = win
+        except Exception:
+            self._tip_win = None
+
+    def hide(self, _event: Any = None) -> None:
+        self._cancel()
+        if self._tip_win is not None:
+            try:
+                self._tip_win.destroy()
+            except Exception:
+                pass
+            self._tip_win = None
+
+
 class SpotlightPopupApp:
     """Screenpipe-inspired HiDPI Spotlight drawer (default) and toggleable fullscreen workspace."""
 
@@ -1298,7 +1369,7 @@ class SpotlightPopupApp:
         self._card_frames: list[Any] = []
         self._pill_buttons: dict[str | None, Any] = {}
         self._visible = False
-        self._pinned = False
+        self._pinned = self.layout_mode == "drawer"
         self._dragging = False
         self._drag_origin_x = 0
         self._drag_origin_y = 0
@@ -1310,6 +1381,7 @@ class SpotlightPopupApp:
         self._summarize_req_id: int = 0
         self._summarizing_capture_id: str | None = None
         self._force_next_summarize: bool = False
+        self._inspector_view_mode: Literal["original", "summary"] = "original"
         self._search_gen: int = 0
         self._rendered_search_gen: int = 0
         self._results_confirmed_for_query: bool = False
@@ -1327,7 +1399,7 @@ class SpotlightPopupApp:
         self.root = tk.Tk()
         self.root.title("GhostTrace Recall")
         self.root.overrideredirect(True)
-        self.root.attributes("-topmost", False)
+        self.root.attributes("-topmost", self._pinned)
         self.root.configure(bg=_BG_ROOT)
 
         style = ttk.Style(self.root)
@@ -1391,36 +1463,74 @@ class SpotlightPopupApp:
         )
         self.badge_lbl.pack(side="left", padx=(8, 0))
 
-        self.mode_btn = tk.Button(
+        self.close_btn = tk.Button(
             self.title_row,
-            text="Expand Fullscreen",
-            command=self.toggle_layout_mode,
+            text="\u2715",
+            command=self.hide,
             bg=_BTN_SECONDARY_BG,
-            fg=_PILL_TEXT,
+            fg=_TEXT_SECONDARY,
             activebackground=_BTN_SECONDARY_HOVER,
             activeforeground=_TEXT_PRIMARY,
             highlightbackground=_BORDER_DEFAULT,
             highlightthickness=1,
             relief="flat",
-            font=("Segoe UI", 8, "bold"),
-            padx=10,
-            pady=3,
+            font=("Segoe UI", 9, "bold"),
+            padx=7,
+            pady=2,
             cursor="hand2",
         )
-        self.mode_btn.pack(side="right")
+        self.close_btn.pack(side="right")
+
+        self.mode_btn = tk.Button(
+            self.title_row,
+            text="\u2750" if self.layout_mode == "fullscreen" else "\u29c9",
+            command=self.toggle_layout_mode,
+            bg=_BTN_SECONDARY_BG,
+            fg=_TEXT_SECONDARY,
+            activebackground=_BTN_SECONDARY_HOVER,
+            activeforeground=_TEXT_PRIMARY,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            relief="flat",
+            font=("Segoe UI", 9, "bold"),
+            padx=7,
+            pady=2,
+            cursor="hand2",
+        )
+        self.mode_btn.pack(side="right", padx=(0, 4))
+
+        for icon_btn in (self.close_btn, self.mode_btn):
+            icon_btn.bind(
+                "<Enter>",
+                lambda _e, b=icon_btn: b.configure(bg=_BTN_SECONDARY_HOVER, fg=_TEXT_PRIMARY),
+                add="+",
+            )
+            icon_btn.bind(
+                "<Leave>",
+                lambda _e, b=icon_btn: b.configure(bg=_BTN_SECONDARY_BG, fg=_TEXT_SECONDARY),
+                add="+",
+            )
+
+        self._close_tooltip = _WidgetTooltip(self.close_btn, "Hide (Esc)")
+        self._mode_tooltip = _WidgetTooltip(
+            self.mode_btn,
+            "Dock Side Panel (F11)"
+            if self.layout_mode == "fullscreen"
+            else "Expand Fullscreen (F11)",
+        )
 
         self.pin_btn = tk.Button(
             self.title_row,
-            text="Pin",
+            text="Pinned" if self._pinned else "Pin",
             command=self.toggle_pin,
-            bg=_BTN_SECONDARY_BG,
-            fg=_PILL_TEXT,
-            activebackground=_BTN_SECONDARY_HOVER,
-            activeforeground=_TEXT_PRIMARY,
+            bg=_PILL_ACTIVE_BG if self._pinned else _BTN_SECONDARY_BG,
+            fg=_PILL_ACTIVE_FG if self._pinned else _PILL_TEXT,
+            activebackground=_BTN_PRIMARY_HOVER if self._pinned else _BTN_SECONDARY_HOVER,
+            activeforeground=_PILL_ACTIVE_FG if self._pinned else _TEXT_PRIMARY,
             highlightbackground=_BORDER_DEFAULT,
             highlightthickness=1,
             relief="flat",
-            font=("Segoe UI", 8),
+            font=("Segoe UI", 8, "bold") if self._pinned else ("Segoe UI", 8),
             padx=8,
             pady=3,
             cursor="hand2",
@@ -1644,6 +1754,63 @@ class SpotlightPopupApp:
         self.detail_link_lbl.bind("<Enter>", lambda _e: self.detail_link_lbl.configure(fg=_LINK_HOVER))
         self.detail_link_lbl.bind("<Leave>", lambda _e: self.detail_link_lbl.configure(fg=_LINK_TEXT))
 
+        # Reversible Original | AI Summary segmented toggle (packed only when cached summary exists)
+        self.inspector_view_row = tk.Frame(self.inspector_header, bg=_BG_SURFACE)
+        self.view_toggle_frame = tk.Frame(
+            self.inspector_view_row,
+            bg=_PILL_BG,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+        )
+        self.view_toggle_frame.pack(side="left")
+
+        self.view_original_btn = tk.Button(
+            self.view_toggle_frame,
+            text="Original",
+            command=lambda: self._set_inspector_view("original"),
+            bg=_PILL_ACTIVE_BG,
+            fg=_PILL_ACTIVE_FG,
+            activebackground=_BTN_PRIMARY_HOVER,
+            activeforeground=_PILL_ACTIVE_FG,
+            bd=0,
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
+            padx=9,
+            pady=2,
+            cursor="hand2",
+        )
+        self.view_original_btn.pack(side="left")
+
+        self.view_summary_btn = tk.Button(
+            self.view_toggle_frame,
+            text="AI Summary",
+            command=lambda: self._set_inspector_view("summary"),
+            bg=_PILL_BG,
+            fg=_TEXT_SECONDARY,
+            activebackground=_BTN_SECONDARY_HOVER,
+            activeforeground=_TEXT_PRIMARY,
+            bd=0,
+            relief="flat",
+            font=("Segoe UI", 8),
+            padx=9,
+            pady=2,
+            cursor="hand2",
+        )
+        self.view_summary_btn.pack(side="left")
+
+        self.summary_ready_lbl = tk.Label(
+            self.inspector_view_row,
+            text="AI Summary ready",
+            bg=_PILL_BG,
+            fg=_TEXT_SECONDARY,
+            highlightbackground=_BORDER_DEFAULT,
+            highlightthickness=1,
+            font=("Segoe UI", 8),
+            padx=7,
+            pady=2,
+        )
+        self.summary_ready_lbl.pack(side="left", padx=(8, 0))
+
         # Pack action buttons at bottom BEFORE expanding text container so buttons never clip
         self.action_row = tk.Frame(self.right_pane, bg=_BG_SURFACE)
         self.action_row.pack(side="bottom", fill="x", pady=(8, 0))
@@ -1855,6 +2022,8 @@ class SpotlightPopupApp:
         self.search_entry.bind("<Alt-Right>", lambda _e: self._step_later())
 
         self._apply_layout_mode()
+        self._close_tooltip.hide()
+        self._mode_tooltip.hide()
         self.root.withdraw()
         self._refresh_header_state()
         self._render_empty_state("")
@@ -1890,14 +2059,16 @@ class SpotlightPopupApp:
             self.paned.forget(pane_child)
 
         if self.layout_mode == "fullscreen":
-            self.mode_btn.configure(text="Dock Side Panel")
+            self.mode_btn.configure(text="\u2750")
+            self._mode_tooltip.set_text("Dock Side Panel (F11)")
             drag_cursor = "arrow"
             self.paned.configure(orient="horizontal")
             self.paned.add(self.left_pane, minsize=280, stretch="always")
             self.paned.add(self.right_pane, minsize=380, stretch="always")
             detail_wrap = max(360, int(width * 0.50))
         else:
-            self.mode_btn.configure(text="Expand Fullscreen")
+            self.mode_btn.configure(text="\u29c9")
+            self._mode_tooltip.set_text("Expand Fullscreen (F11)")
             drag_cursor = "fleur"
             self.paned.configure(orient="vertical")
             self.paned.add(self.left_pane, minsize=130, stretch="always")
@@ -1919,9 +2090,9 @@ class SpotlightPopupApp:
             if 0 <= current < len(self.entries):
                 self._select_index(current)
 
-    def toggle_pin(self) -> None:
-        """Toggle always-on-top pinning (unpinned by default)."""
-        self._pinned = not self._pinned
+    def _set_pinned(self, pinned: bool) -> None:
+        """Apply always-on-top pinning state and keep the Pin button in sync."""
+        self._pinned = pinned
         self.root.attributes("-topmost", self._pinned)
         if self._pinned:
             self.pin_btn.configure(
@@ -1941,6 +2112,10 @@ class SpotlightPopupApp:
                 activeforeground=_TEXT_PRIMARY,
                 font=("Segoe UI", 8),
             )
+
+    def toggle_pin(self) -> None:
+        """Toggle always-on-top pinning."""
+        self._set_pinned(not self._pinned)
 
     def _on_drag_start(self, event: Any) -> None:
         if self.layout_mode != "drawer":
@@ -1985,6 +2160,8 @@ class SpotlightPopupApp:
     def toggle_layout_mode(self) -> None:
         """Toggle between Mode A (1/4-screen portrait drawer) and Mode B (fullscreen workspace)."""
         self.layout_mode = "fullscreen" if self.layout_mode == "drawer" else "drawer"
+        if self.layout_mode == "drawer":
+            self._set_pinned(True)
         self._apply_layout_mode()
 
     def _on_cards_frame_configure(self, _event: Any = None) -> None:
@@ -2161,6 +2338,8 @@ class SpotlightPopupApp:
             except Exception:
                 pass
             self._search_after_id = None
+        self._close_tooltip.hide()
+        self._mode_tooltip.hide()
         self.root.withdraw()
         self._visible = False
         if self.ui_active_event is not None:
@@ -2302,6 +2481,7 @@ class SpotlightPopupApp:
             return
         if self._scrubbed_from_idx is None:
             self._scrubbed_from_idx = self._selected_idx
+        self._inspector_view_mode = "original"
         self._update_details_panel(entry, is_scrubbed=True)
 
     def _step_earlier(self) -> str:
@@ -2650,6 +2830,8 @@ class SpotlightPopupApp:
         self.detail_meta_lbl.configure(text=self.controller.scope_label)
         self.detail_topic_lbl.pack_forget()
         self.detail_link_lbl.configure(text="")
+        self._inspector_view_mode = "original"
+        self.inspector_view_row.pack_forget()
         self._set_detail_text(body)
         self.open_btn.configure(state="disabled")
         self.copy_btn.configure(state="disabled")
@@ -2803,6 +2985,7 @@ class SpotlightPopupApp:
             return
         self._selected_idx = idx
         self._scrubbed_from_idx = None
+        self._inspector_view_mode = "original"
 
         for i, card in enumerate(self._card_frames):
             selected = i == idx
@@ -2944,33 +3127,48 @@ class SpotlightPopupApp:
         else:
             self.summarize_btn.configure(text="Summarize", state="normal")
 
+        has_summary = bool(entry.on_demand_summary and entry.on_demand_summary.strip())
+        if not has_summary and self._inspector_view_mode == "summary":
+            self._inspector_view_mode = "original"
+        self._sync_inspector_view_toggle(has_summary)
+
         sections: list[str] = []
         price_line = format_product_meta_line(entry.product_meta)
         if price_line:
             sections.append(price_line)
-        if entry.on_demand_summary:
-            sections.append(f"── AI Summary ──\n{entry.on_demand_summary}")
-        base_body = entry.full_text or entry.snippet
-        if (
-            entry.visual_summary
-            and entry.visual_summary.strip()
-            and entry.visual_summary.strip() not in base_body
-        ):
-            v_label = f"── Visual Summary ({entry.screen_type}) ──" if entry.screen_type else "── Visual Summary ──"
-            v_block = f"{v_label}\n{entry.visual_summary}"
-            if entry.key_entities:
-                v_block += f"\nEntities: {', '.join(entry.key_entities)}"
-            sections.append(v_block)
-        if base_body:
-            sections.append(base_body)
-        if entry.neighbor_hint:
-            sections.append(f"── Temporal Context ──\n{entry.neighbor_hint}")
-        body = "\n\n".join(sections)
 
-        muted_suffix = ""
-        if entry.open_tabs:
-            tabs_bullets = "\n".join(f"• {tab}" for tab in entry.open_tabs)
-            muted_suffix = f"\n\n--- Open Tabs (Context) ---\n{tabs_bullets}"
+        if has_summary and self._inspector_view_mode == "summary":
+            sections.append(f"── AI Summary ──\n{entry.on_demand_summary}")
+            if entry.neighbor_hint:
+                sections.append(f"── Temporal Context ──\n{entry.neighbor_hint}")
+            body = "\n\n".join(sections)
+            muted_suffix = ""
+        else:
+            base_body = entry.full_text or entry.snippet
+            if (
+                entry.visual_summary
+                and entry.visual_summary.strip()
+                and entry.visual_summary.strip() not in base_body
+            ):
+                v_label = (
+                    f"── Visual Summary ({entry.screen_type}) ──"
+                    if entry.screen_type
+                    else "── Visual Summary ──"
+                )
+                v_block = f"{v_label}\n{entry.visual_summary}"
+                if entry.key_entities:
+                    v_block += f"\nEntities: {', '.join(entry.key_entities)}"
+                sections.append(v_block)
+            if base_body:
+                sections.append(base_body)
+            if entry.neighbor_hint:
+                sections.append(f"── Temporal Context ──\n{entry.neighbor_hint}")
+            body = "\n\n".join(sections)
+
+            muted_suffix = ""
+            if entry.open_tabs:
+                tabs_bullets = "\n".join(f"• {tab}" for tab in entry.open_tabs)
+                muted_suffix = f"\n\n--- Open Tabs (Context) ---\n{tabs_bullets}"
 
         query_hl = "" if is_scrubbed else self.query_var.get()
         self._set_detail_text(body, muted_suffix=muted_suffix, query=query_hl)
@@ -2982,6 +3180,57 @@ class SpotlightPopupApp:
                 f"{entry.jump_action.display_hint}  •  Alt+←/→: Timeline  •  F11: View"
             )
         )
+
+    def _sync_inspector_view_toggle(self, has_summary: bool) -> None:
+        if not has_summary:
+            self.inspector_view_row.pack_forget()
+            return
+        if not self.inspector_view_row.winfo_manager():
+            self.inspector_view_row.pack(fill="x", pady=(0, 6))
+        if self._inspector_view_mode == "summary":
+            self.view_original_btn.configure(
+                bg=_PILL_BG,
+                fg=_TEXT_SECONDARY,
+                activebackground=_BTN_SECONDARY_HOVER,
+                activeforeground=_TEXT_PRIMARY,
+                font=("Segoe UI", 8),
+            )
+            self.view_summary_btn.configure(
+                bg=_PILL_ACTIVE_BG,
+                fg=_PILL_ACTIVE_FG,
+                activebackground=_BTN_PRIMARY_HOVER,
+                activeforeground=_PILL_ACTIVE_FG,
+                font=("Segoe UI", 8, "bold"),
+            )
+            self.summary_ready_lbl.pack_forget()
+        else:
+            self.view_original_btn.configure(
+                bg=_PILL_ACTIVE_BG,
+                fg=_PILL_ACTIVE_FG,
+                activebackground=_BTN_PRIMARY_HOVER,
+                activeforeground=_PILL_ACTIVE_FG,
+                font=("Segoe UI", 8, "bold"),
+            )
+            self.view_summary_btn.configure(
+                bg=_PILL_BG,
+                fg=_TEXT_SECONDARY,
+                activebackground=_BTN_SECONDARY_HOVER,
+                activeforeground=_TEXT_PRIMARY,
+                font=("Segoe UI", 8),
+            )
+            if not self.summary_ready_lbl.winfo_manager():
+                self.summary_ready_lbl.pack(side="left", padx=(8, 0))
+
+    def _set_inspector_view(self, mode: Literal["original", "summary"]) -> None:
+        entry = self._active_entry
+        if entry is None:
+            return
+        if mode == "summary" and not (entry.on_demand_summary and entry.on_demand_summary.strip()):
+            return
+        if self._inspector_view_mode == mode:
+            return
+        self._inspector_view_mode = mode
+        self._update_details_panel(entry, is_scrubbed=(self._scrubbed_from_idx is not None))
 
     def _on_summarize_shift_press(self, _event: Any = None) -> None:
         self._force_next_summarize = True
@@ -2999,6 +3248,7 @@ class SpotlightPopupApp:
             cached = self.controller.get_cached_summary(capture_id)
             if cached:
                 entry.on_demand_summary = cached
+                self._inspector_view_mode = "summary"
                 self._update_details_panel(
                     entry, is_scrubbed=(self._scrubbed_from_idx is not None)
                 )
@@ -3071,6 +3321,7 @@ class SpotlightPopupApp:
                     item.on_demand_summary = summary
             if self._active_entry is not None and self._active_entry.capture_id == capture_id:
                 self._active_entry.on_demand_summary = summary
+                self._inspector_view_mode = "summary"
                 self._update_details_panel(
                     self._active_entry,
                     is_scrubbed=(self._scrubbed_from_idx is not None),

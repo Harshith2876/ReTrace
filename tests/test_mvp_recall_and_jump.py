@@ -851,24 +851,40 @@ def test_spotlight_unpinned_default_pin_toggle_and_two_step_enter(tmp_path) -> N
 
         app = SpotlightPopupApp(controller, enable_global_hotkey=False)
         try:
-            # 1. Default unpinned (-topmost False) + Pin toggle + show() preserves pin state
+            # 1. Side-Dock defaults to pinned (-topmost True) + window icon controls + Close button
+            assert app.layout_mode == "drawer"
+            assert app._pinned is True
+            assert bool(app.root.attributes("-topmost")) is True
+            assert app.pin_btn.cget("text") == "Pinned"
+            assert app.mode_btn.cget("text") == "\u29c9"
+            assert app.close_btn.cget("text") == "\u2715"
+
+            # Manual unpin is preserved across show()
+            app.toggle_pin()
             assert app._pinned is False
             assert bool(app.root.attributes("-topmost")) is False
             assert app.pin_btn.cget("text") == "Pin"
 
             app.show()
+            assert app._visible is True
             assert app._pinned is False
             assert bool(app.root.attributes("-topmost")) is False
 
-            app.toggle_pin()
+            # Switching to Fullscreen shows restore-down icon; docking back re-pins automatically
+            app.toggle_layout_mode()
+            assert app.layout_mode == "fullscreen"
+            assert app.mode_btn.cget("text") == "\u2750"
+
+            app.toggle_layout_mode()
+            assert app.layout_mode == "drawer"
+            assert app.mode_btn.cget("text") == "\u29c9"
             assert app._pinned is True
             assert bool(app.root.attributes("-topmost")) is True
             assert app.pin_btn.cget("text") == "Pinned"
 
-            app.toggle_pin()
-            assert app._pinned is False
-            assert bool(app.root.attributes("-topmost")) is False
-            assert app.pin_btn.cget("text") == "Pin"
+            # Close (✕) button invokes hide() cleanly without killing the app
+            app.close_btn.invoke()
+            assert app._visible is False
 
             # 2. Mouse drag updates docked drawer position cleanly
             app._on_drag_start(SimpleNamespace(x_root=500, y_root=100))
@@ -912,6 +928,117 @@ def test_spotlight_unpinned_default_pin_toggle_and_two_step_enter(tmp_path) -> N
             app._results_confirmed_for_query = False
             app._on_activate()
             assert len(jumped) == 3
+        finally:
+            app.shutdown()
+    finally:
+        conn.close()
+
+
+def test_spotlight_inspector_original_and_ai_summary_toggle(tmp_path) -> None:
+    from ghosttrace.ui.hotkey_bar import SpotlightPopupApp
+
+    db_path = tmp_path / "inspector_toggle.db"
+    conn = init_db(db_path)
+    try:
+        tracker = SessionTracker(conn)
+        t0 = 1_700_000_000_000
+        sess = tracker.get_or_create_session("code.exe", "traceback", t0)
+        indexer = CaptureIndexer(
+            conn,
+            embedder=HashProjectionEmbedder(dim=128),
+            config=IndexingConfig(embedding_backend="hash", embedding_dim=128),
+        )
+        indexer.index_capture(
+            CaptureRecord(
+                capture_id="cap_with_summary",
+                session_id=sess.session_id,
+                captured_at_ms=t0 + 10_000,
+                app_name="code.exe",
+                window_title="ZeroDivisionError in main.py",
+                source_uri="file:///D:/traceback/main.py",
+                extraction_route="uia",
+            ),
+            ui_text="ORIGINAL_TRACEBACK_LINE: ZeroDivisionError: division by zero at main.py:42",
+            skip_duplicates=False,
+        )
+        indexer.index_capture(
+            CaptureRecord(
+                capture_id="cap_plain",
+                session_id=sess.session_id,
+                captured_at_ms=t0 + 20_000,
+                app_name="code.exe",
+                window_title="Plain Notes",
+                source_uri="file:///D:/traceback/notes.md",
+                extraction_route="uia",
+            ),
+            ui_text="ORIGINAL_PLAIN_NOTES: Weekly planning checklist",
+            skip_duplicates=False,
+        )
+        controller = SpotlightController(
+            HybridSearcher(conn, embedder=HashProjectionEmbedder(dim=128))
+        )
+        assert controller.cache_on_demand_summary(
+            "cap_with_summary",
+            "CACHED_SUMMARY: Divided by zero on line 42 of main.py.",
+        )
+        ollama_calls: list[str] = []
+        controller.run_summarizer = lambda text, _ctx="": ollama_calls.append(text) or "NEW_SUMMARY"  # type: ignore[method-assign]
+
+        app = SpotlightPopupApp(controller, enable_global_hotkey=False)
+        try:
+            app._execute_immediate_search(reset_window=True)
+            idx_summary = next(
+                i for i, e in enumerate(app.entries) if e.capture_id == "cap_with_summary"
+            )
+            idx_plain = next(
+                i for i, e in enumerate(app.entries) if e.capture_id == "cap_plain"
+            )
+
+            # 1. Selecting a capture with cached summary defaults to Original view + shows badge
+            app._select_index(idx_summary)
+            assert app._inspector_view_mode == "original"
+            text_original = app.detail_text.get("1.0", "end-1c")
+            assert "ORIGINAL_TRACEBACK_LINE" in text_original
+            assert "CACHED_SUMMARY" not in text_original
+            assert bool(app.inspector_view_row.winfo_manager()) is True
+            assert bool(app.summary_ready_lbl.winfo_manager()) is True
+
+            # 2. Clicking AI Summary switches instantly without calling Ollama
+            app.view_summary_btn.invoke()
+            assert app._inspector_view_mode == "summary"
+            text_summary = app.detail_text.get("1.0", "end-1c")
+            assert "CACHED_SUMMARY" in text_summary
+            assert "ORIGINAL_TRACEBACK_LINE" not in text_summary
+            assert ollama_calls == []
+
+            # 3. Clicking Original switches right back
+            app.view_original_btn.invoke()
+            assert app._inspector_view_mode == "original"
+            assert "ORIGINAL_TRACEBACK_LINE" in app.detail_text.get("1.0", "end-1c")
+
+            # 4. Navigating away and returning resets default view back to Original
+            app.view_summary_btn.invoke()
+            assert app._inspector_view_mode == "summary"
+            app._select_index(idx_plain)
+            assert app._inspector_view_mode == "original"
+            assert bool(app.inspector_view_row.winfo_manager()) is False
+
+            app._select_index(idx_summary)
+            assert app._inspector_view_mode == "original"
+            assert "ORIGINAL_TRACEBACK_LINE" in app.detail_text.get("1.0", "end-1c")
+
+            # 5. Completing background generation switches active card to AI Summary, still reversible
+            app._select_index(idx_plain)
+            app._summarize_req_id += 1
+            req_id = app._summarize_req_id
+            app._on_summary_ready("cap_plain", req_id, "GENERATED_PLAIN_SUMMARY")
+            assert app._inspector_view_mode == "summary"
+            assert "GENERATED_PLAIN_SUMMARY" in app.detail_text.get("1.0", "end-1c")
+            assert bool(app.inspector_view_row.winfo_manager()) is True
+
+            app.view_original_btn.invoke()
+            assert app._inspector_view_mode == "original"
+            assert "ORIGINAL_PLAIN_NOTES" in app.detail_text.get("1.0", "end-1c")
         finally:
             app.shutdown()
     finally:
