@@ -25,12 +25,15 @@ _PAGE_LOCATOR_RE = re.compile(r"\bpage=(\d+)\b", re.IGNORECASE)
 _WIN_DRIVE_URI_PATH_RE = re.compile(r"^/([A-Za-z]:/.*)$")
 _BARE_DRIVE_ROOT_RE = re.compile(r"^[A-Za-z]:[\\/]?$")
 
+_BROWSER_APPS = frozenset({"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe"})
 _WHATSAPP_APPS = frozenset({"whatsapp.root.exe", "whatsapp.exe"})
 _APP_FRIENDLY_LABELS: dict[str, str] = {
     "whatsapp.root.exe": "WhatsApp",
     "whatsapp.exe": "WhatsApp",
     "spotify.exe": "Spotify",
     "antigravity.exe": "Antigravity",
+    "snippingtool.exe": "Snipping Tool",
+    "screensketch.exe": "Snipping Tool",
     "code.exe": "VS Code",
     "cursor.exe": "Cursor",
     "vscodium.exe": "VSCodium",
@@ -167,7 +170,10 @@ def resolve_jump_target(
     app_name: str | None = None,
 ) -> JumpAction:
     """Resolve a stored ``source_uri`` and ``source_locator`` into an actionable ``JumpAction``."""
+    app_lower = (app_name or "").strip().lower()
     if not source_uri or not source_uri.strip():
+        if app_lower and app_lower not in _BROWSER_APPS and app_lower not in {"explorer.exe", "unknown"}:
+            return _desktop_app_jump_action(app_lower, source_locator=source_locator)
         return JumpAction(
             kind="none",
             target=None,
@@ -178,7 +184,6 @@ def resolve_jump_target(
 
     uri = source_uri.strip()
     locator_label = _format_locator_label(source_locator)
-    app_lower = (app_name or "").strip().lower()
 
     parsed = urlparse(uri)
     scheme_lower = parsed.scheme.lower()

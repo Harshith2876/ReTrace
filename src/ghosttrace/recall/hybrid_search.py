@@ -30,7 +30,7 @@ from ghosttrace.recall.temporal_search import (
     parse_temporal_query,
 )
 from ghosttrace.schemas import CaptureRecord, ChunkType
-from ghosttrace.storage.db import list_timeline_cursor, search_chunks_fts
+from ghosttrace.storage.db import get_known_sources, list_timeline_cursor, search_chunks_fts
 from ghosttrace.storage.indexer import (
     TextEmbedder,
     cosine_similarity,
@@ -435,10 +435,13 @@ class HybridSearcher:
             return SearchResult()
 
         top_limit = limit if limit is not None else max_results
+        known_apps, known_domains = get_known_sources(self.conn)
         plan = parse_query_plan(
             cleaned,
             now_ms=now_ms,
             dismissed_filters=dismissed_filters,
+            known_apps=known_apps,
+            known_domains=known_domains,
         )
         effective_app = app_name if (app_name and app_name.strip()) else plan.app_filter
         effective_domain = domain_filter if (domain_filter and domain_filter.strip()) else plan.domain_filter
@@ -494,6 +497,7 @@ class HybridSearcher:
             min_ts_ms=effective_min_ts,
             max_ts_ms=effective_max_ts,
             browser_hint=plan.browser_hint,
+            sort_by=plan.sort_by,
         )
         return SearchResult(hits=hits, query_plan=plan)
 
@@ -511,6 +515,7 @@ class HybridSearcher:
         min_ts_ms: int | None = None,
         max_ts_ms: int | None = None,
         browser_hint: bool = False,
+        sort_by: Literal["relevance", "recency"] = "relevance",
     ) -> list[SearchHit]:
         top_limit = limit
         k = self.config.rrf_k
@@ -658,8 +663,9 @@ class HybridSearcher:
 
         hits: list[SearchHit] = []
         seen_pages: set[tuple[str, str]] = set()
+        candidate_limit = len(ranked_capture_ids) if sort_by == "recency" else top_limit
         for cap_id in ranked_capture_ids:
-            if len(hits) >= top_limit:
+            if len(hits) >= candidate_limit:
                 break
 
             has_kw = capture_has_keyword[cap_id]
@@ -724,6 +730,10 @@ class HybridSearcher:
                     next_capture=next_cap,
                 )
             )
+
+        if sort_by == "recency" and hits:
+            hits.sort(key=lambda h: (h.capture.captured_at_ms, h.rrf_score), reverse=True)
+            hits = hits[:top_limit]
 
         return hits
 

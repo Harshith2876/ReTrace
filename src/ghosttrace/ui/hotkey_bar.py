@@ -17,7 +17,12 @@ from pydantic import BaseModel, Field
 from ghosttrace.config import RecallConfig, UIConfig, VLMConfig, load_config
 from ghosttrace.extractors.vlm_runner import summarize_text_snapshot
 from ghosttrace.recall.hybrid_search import HybridSearcher, SearchHit, clean_snippet
-from ghosttrace.recall.query_parser import QueryPlan, parse_query_plan
+from ghosttrace.recall.query_parser import (
+    QueryPlan,
+    build_refined_query_string,
+    parse_query_plan,
+    refine_query_with_local_ai,
+)
 from ghosttrace.recall.source_jump import (
     JumpAction,
     app_display_name,
@@ -39,7 +44,12 @@ from ghosttrace.recall.temporal_search import (
     parse_temporal_query,
 )
 from ghosttrace.schemas import CaptureRecord
-from ghosttrace.storage.db import connect_db, list_timeline_cursor, resolve_db_path_from_conn
+from ghosttrace.storage.db import (
+    connect_db,
+    get_known_sources,
+    list_timeline_cursor,
+    resolve_db_path_from_conn,
+)
 from ghosttrace.storage.indexer import (
     format_product_meta_line,
     get_capture_on_demand_summary,
@@ -104,6 +114,11 @@ _FRIENDLY_APP_NAMES: dict[str, str] = {
     "teams.exe": "Teams",
     "ms-teams.exe": "Teams",
     "spotify.exe": "Spotify",
+    "whatsapp.root.exe": "WhatsApp",
+    "whatsapp.exe": "WhatsApp",
+    "antigravity.exe": "Antigravity",
+    "snippingtool.exe": "Snipping Tool",
+    "screensketch.exe": "Snipping Tool",
     "figma.exe": "Figma",
     "obsidian.exe": "Obsidian",
     "notion.exe": "Notion",
@@ -836,7 +851,14 @@ class SpotlightController:
                 relation="before",
             )
 
-        plan = parse_query_plan(cleaned, now_ms=now_ms, dismissed_filters=dismissed_filters)
+        known_apps, known_domains = get_known_sources(self.searcher.conn)
+        plan = parse_query_plan(
+            cleaned,
+            now_ms=now_ms,
+            dismissed_filters=dismissed_filters,
+            known_apps=known_apps,
+            known_domains=known_domains,
+        )
         effective_app = app_filter if (app_filter and app_filter.strip()) else plan.app_filter
         parsed = plan.temporal_relation
 
@@ -1524,6 +1546,7 @@ class SpotlightPopupApp:
         self._stop_requested = False
         self._destroyed = False
         self._summarize_req_id: int = 0
+        self._ai_retry_req_id: int = 0
         self._summarizing_capture_id: str | None = None
         self._force_next_summarize: bool = False
         self._inspector_view_mode: Literal["original", "summary"] = "original"
@@ -3036,6 +3059,28 @@ class SpotlightPopupApp:
             justify="left",
             wraplength=self._current_wrap_width(),
         ).pack(fill="x", pady=(6, 0))
+        if total > 0 and len(query.strip().split()) >= 2:
+            retry_row = self.tk.Frame(empty_card, bg=_BG_SURFACE)
+            retry_row.pack(fill="x", pady=(10, 0))
+            self.smart_retry_btn = self.tk.Button(
+                retry_row,
+                text="Smart Retry (Local AI)",
+                command=lambda q=query.strip(): self._on_smart_retry_ai(q),
+                bg=_BTN_SECONDARY_BG,
+                fg=_PILL_TEXT,
+                activebackground=_BTN_SECONDARY_HOVER,
+                activeforeground=_TEXT_PRIMARY,
+                highlightbackground=_BORDER_DEFAULT,
+                highlightthickness=1,
+                relief="flat",
+                font=("Segoe UI", 8, "bold"),
+                padx=10,
+                pady=4,
+                cursor="hand2",
+            )
+            self.smart_retry_btn.pack(side="left")
+        else:
+            self.smart_retry_btn = None
         self._bind_mousewheel_recursive(empty_card)
 
         if self._pagination.mode == "temporal_targeted":
@@ -3054,6 +3099,79 @@ class SpotlightPopupApp:
         self.reveal_btn.pack_forget()
         self.status_lbl.configure(text=status)
         self.root.after_idle(self._position_paned_sash)
+
+    def _on_smart_retry_ai(self, raw_query: str) -> None:
+        self._ai_retry_req_id += 1
+        req_id = self._ai_retry_req_id
+        btn = getattr(self, "smart_retry_btn", None)
+        if btn is not None:
+            try:
+                btn.configure(text="Refining...", state="disabled")
+            except Exception:
+                pass
+        try:
+            self.status_lbl.configure(text="Refining query with local AI...")
+        except Exception:
+            pass
+
+        def _worker() -> None:
+            refined_text = ""
+            read_conn = None
+            try:
+                db_path = resolve_db_path_from_conn(self.controller.searcher.conn)
+                if db_path is not None:
+                    read_conn = connect_db(db_path)
+                    read_conn.execute("PRAGMA query_only = ON;")
+                    known_apps, known_domains = get_known_sources(read_conn)
+                else:
+                    known_apps, known_domains = get_known_sources(self.controller.searcher.conn)
+                refined = refine_query_with_local_ai(
+                    raw_query,
+                    known_apps=known_apps,
+                    known_domains=known_domains,
+                    config=self.controller.vlm_config,
+                )
+                refined_text = build_refined_query_string(refined)
+            except Exception:
+                refined_text = ""
+            finally:
+                if read_conn is not None:
+                    try:
+                        read_conn.close()
+                    except Exception:
+                        pass
+            if not self._destroyed:
+                try:
+                    self.root.after(
+                        0,
+                        lambda rid=req_id, rtxt=refined_text, orig=raw_query: self._apply_ai_refined_query(
+                            rid, rtxt, orig
+                        ),
+                    )
+                except Exception:
+                    pass
+
+        threading.Thread(
+            target=_worker,
+            name="ghosttrace-ai-query-retry",
+            daemon=True,
+        ).start()
+
+    def _apply_ai_refined_query(self, req_id: int, refined_text: str, original_query: str) -> None:
+        if self._destroyed or req_id != self._ai_retry_req_id:
+            return
+        if not refined_text or refined_text.strip().lower() == original_query.strip().lower():
+            btn = getattr(self, "smart_retry_btn", None)
+            if btn is not None:
+                try:
+                    btn.configure(text="Smart Retry (Local AI)", state="normal")
+                except Exception:
+                    pass
+            self.status_lbl.configure(text="Local AI could not refine this query further.")
+            return
+        self.query_var.set(refined_text)
+        self._sync_placeholder()
+        self._execute_immediate_search(reset_window=True)
 
     def _build_card(self, idx: int, entry: SpotlightEntry, card_wrap: int) -> Any:
         card = self.tk.Frame(

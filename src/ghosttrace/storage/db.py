@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import Any, Iterator, Literal, Sequence
+from urllib.parse import urlparse
 
 from pydantic import BaseModel
 
@@ -769,3 +771,128 @@ def list_timeline_cursor(
         next_cursor_id=next_cursor_id,
         has_more=has_more,
     )
+
+
+_KNOWN_SOURCES_LOCK = threading.Lock()
+_KNOWN_SOURCES_CACHE: dict[str, tuple[float, int, dict[str, str], dict[str, str]]] = {}
+
+_GENERIC_SUBDOMAINS = frozenset(
+    {"www", "m", "mobile", "app", "web", "docs", "help", "support", "blog", "news", "shop", "store", "auth", "login", "accounts"}
+)
+_SECOND_LEVEL_TLDS = frozenset({"co", "com", "org", "net", "edu", "gov", "ac"})
+_STATIC_APP_ALIASES: dict[str, tuple[str, ...]] = {
+    "code.exe": ("vscode", "vs code", "visual studio code"),
+    "chrome.exe": ("chrome", "google chrome"),
+    "msedge.exe": ("edge", "microsoft edge", "msedge"),
+    "brave.exe": ("brave", "brave browser"),
+    "firefox.exe": ("firefox", "mozilla firefox"),
+    "windowsterminal.exe": ("terminal", "windows terminal", "windowsterminal"),
+    "powershell.exe": ("powershell",),
+    "pwsh.exe": ("powershell", "pwsh"),
+    "snippingtool.exe": ("snippingtool", "snipping tool"),
+    "screensketch.exe": ("screensketch", "snipping tool"),
+    "whatsapp.root.exe": ("whatsapp", "whatsapp.root"),
+    "whatsapp.exe": ("whatsapp",),
+    "spotify.exe": ("spotify",),
+    "explorer.exe": ("explorer", "file explorer"),
+}
+
+
+def get_known_sources(
+    conn: sqlite3.Connection,
+    *,
+    ttl_sec: float = 30.0,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Return ``(known_apps, known_domains)`` discovered from live ``captures`` with a 30s TTL cache."""
+    db_path = resolve_db_path_from_conn(conn)
+    cache_key = str(db_path) if db_path is not None else f"mem:{id(conn)}"
+    now = time.monotonic()
+
+    try:
+        cnt_row = conn.execute("SELECT COUNT(*) FROM captures WHERE is_deleted = 0").fetchone()
+        cap_count = int(cnt_row[0]) if cnt_row is not None else 0
+    except Exception:
+        cap_count = -1
+
+    with _KNOWN_SOURCES_LOCK:
+        cached = _KNOWN_SOURCES_CACHE.get(cache_key)
+        if cached is not None:
+            expires_at, cached_count, c_apps, c_domains = cached
+            if now < expires_at and cached_count == cap_count:
+                return dict(c_apps), dict(c_domains)
+
+    known_apps: dict[str, str] = {}
+    known_domains: dict[str, str] = {}
+
+    try:
+        app_rows = conn.execute(
+            "SELECT DISTINCT LOWER(TRIM(app_name)) AS app_name FROM captures WHERE is_deleted = 0"
+        ).fetchall()
+    except Exception:
+        app_rows = []
+
+    for row in app_rows:
+        app_lower = str(row["app_name"] or "").strip().lower()
+        if not app_lower or app_lower == "unknown":
+            continue
+        known_apps[app_lower] = app_lower
+        stem = app_lower[:-4] if app_lower.endswith(".exe") else app_lower
+        if len(stem) >= 3:
+            known_apps.setdefault(stem, app_lower)
+            spaced = stem.replace("_", " ").replace("-", " ").replace(".", " ").strip()
+            if len(spaced) >= 3:
+                known_apps.setdefault(spaced, app_lower)
+        for alias in _STATIC_APP_ALIASES.get(app_lower, ()):
+            known_apps[alias] = app_lower
+
+    try:
+        uri_rows = conn.execute(
+            """
+            SELECT DISTINCT source_uri
+            FROM captures
+            WHERE is_deleted = 0
+              AND source_uri IS NOT NULL
+              AND (LOWER(source_uri) LIKE 'http://%' OR LOWER(source_uri) LIKE 'https://%')
+            """
+        ).fetchall()
+    except Exception:
+        uri_rows = []
+
+    brand_hosts: dict[str, set[str]] = {}
+    for row in uri_rows:
+        raw_uri = str(row["source_uri"] or "").strip().lower()
+        if not raw_uri:
+            continue
+        parsed = urlparse(raw_uri)
+        host = (parsed.hostname or "").strip().lower()
+        if host.startswith("www."):
+            host = host[4:]
+        if not host or host in {"localhost", "127.0.0.1"}:
+            continue
+        known_domains[host] = host
+        parts = [p for p in host.split(".") if p]
+        if len(parts) >= 3 and parts[-2] in _SECOND_LEVEL_TLDS:
+            brand = parts[-3]
+        elif len(parts) >= 3 and parts[0] not in _GENERIC_SUBDOMAINS and parts[-2] in {"google", "github", "microsoft"}:
+            # e.g., gemini.google.com -> "gemini"
+            brand = parts[0]
+        elif len(parts) >= 2:
+            brand = parts[-2]
+        else:
+            brand = host
+
+        if len(brand) >= 3:
+            brand_hosts.setdefault(brand, set()).add(host)
+        if len(parts) >= 3 and parts[0] not in _GENERIC_SUBDOMAINS and len(parts[0]) >= 3:
+            brand_hosts.setdefault(parts[0], set()).add(host)
+
+    for brand, hosts in brand_hosts.items():
+        if len(hosts) == 1:
+            known_domains[brand] = next(iter(hosts))
+        else:
+            # Multiple TLDs/subdomains for the same brand (e.g. amazon.in + amazon.com) -> prefix match
+            known_domains[brand] = f"{brand}."
+
+    with _KNOWN_SOURCES_LOCK:
+        _KNOWN_SOURCES_CACHE[cache_key] = (now + ttl_sec, cap_count, dict(known_apps), dict(known_domains))
+    return known_apps, known_domains
