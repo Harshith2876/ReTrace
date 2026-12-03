@@ -2,8 +2,7 @@
 
 A zero-disk Screen-Memory system for Windows that captures your screen, saves compact JSON notes instead of screenshots, and lets you search everything you've seen across your desktop over time—100% offline, with zero cloud APIs.
 
-<!-- Replace with a 10-second GIF of Alt+Space search + Timeline Scrubber + Source Jump -->
-![ReTrace Spotlight Demo](assets/demo.gif)
+("D:\traceback tests\demo.gif")
 
 ---
 
@@ -51,9 +50,6 @@ Rather than running a heavy vision model on every frame, ReTrace escalates acros
   - **Hybrid RAG Search:** Parallel SQLite FTS5 (BM25) + cosine similarity merged via Reciprocal Rank Fusion ($\text{RRF}$), with bounded top-30 in-memory slicing.
   - **Multi-Occurrence Relational Temporal Search (`before` / `after` / `around`):** Clusters consecutive captures within 20 min into distinct episodes across days (up to 5 occurrences, newest first) and searches surrounding cross-app memories with `30m → 2h → 24h` window step-up.
   - **Constant-Time Chronological Timeline:** Replaces `OFFSET` with $O(\log N)$ keyset cursor pagination on `idx_captures_time`, collapsing consecutive identical frames while lazy-loading 10 cards at a time with a 100-card Tkinter widget cap.
-- **Matte-Black Spotlight UI (`Alt + Space`) & One-Click Source Jump:**
-  - DPI-aware `tkinter` overlay supporting a 1/4-screen portrait drawer and Fullscreen 2-column workspace (`F11`), dynamic app pills, multi-day Occurrence Switcher, and cross-app **Before / After Timeline Scrubber** (`Alt + Left` / `Alt + Right`).
-  - Launches web URLs (with YouTube timestamps), focuses code files in VS Code (`code --reuse-window`), opens local files (`os.startfile`), highlights files in Explorer (**Reveal**), and offers an on-demand **Summarize** button via Ollama for closed terminals or expired chats.
 
 ---
 
