@@ -19,9 +19,7 @@ ReTrace solves this with **Zero-Disk Visual Ephemerality**:
   - *Stage B (Pre-Index):* Re-validates combined extraction output (including VLM `privacy_risk`) before writing to SQLite.
 - **Zero-Leak Telemetry:** Structured logs record only event IDs, timings, provenance flags, and error codes—never raw pixels, base64 payloads, or extracted body text.
 
-<!-- Create a matching diagram (with exact stage labels!) and link it here -->
-![ReTrace Architecture](assets/architecture.png)
-
+<img width="1920" height="931" alt="Architecture" src="https://github.com/user-attachments/assets/28ae18e7-4b1a-4d9a-8257-03275ac62b7c" />
 ---
 
 ## 3-Tier OS-First + Selective Async Extraction
