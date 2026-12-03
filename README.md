@@ -2,8 +2,7 @@
 
 A zero-disk Screen-Memory system for Windows that captures your screen, saves compact JSON notes instead of screenshots, and lets you search everything you've seen across your desktop over time—100% offline, with zero cloud APIs.
 
-<img width="800" height="450" alt="demo" src="https://github.com/user-attachments/assets/8fb96683-9e70-4539-9d9e-097f9bdff7b3" />
-
+![ReTrace Architecture](assets/demo.gif)
 ---
 
 ## Problem & Zero-Disk Architecture
@@ -19,7 +18,9 @@ ReTrace solves this with **Zero-Disk Visual Ephemerality**:
   - *Stage B (Pre-Index):* Re-validates combined extraction output (including VLM `privacy_risk`) before writing to SQLite.
 - **Zero-Leak Telemetry:** Structured logs record only event IDs, timings, provenance flags, and error codes—never raw pixels, base64 payloads, or extracted body text.
 
-<img width="1920" height="931" alt="Architecture" src="https://github.com/user-attachments/assets/28ae18e7-4b1a-4d9a-8257-03275ac62b7c" />
+<!-- Create a matching diagram (with exact stage labels!) and link it here -->
+![ReTrace Architecture](assets/architecture.png)
+
 ---
 
 ## 3-Tier OS-First + Selective Async Extraction
