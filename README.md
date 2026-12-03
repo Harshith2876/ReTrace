@@ -2,7 +2,7 @@
 
 A zero-disk Screen-Memory system for Windows that captures your screen, saves compact JSON notes instead of screenshots, and lets you search everything you've seen across your desktop over time—100% offline, with zero cloud APIs.
 
-![ReTrace Architecture]("D:\traceback tests\demo.gif")
+![ReTrace Demo](assets/demo.gif)
 
 ---
 
