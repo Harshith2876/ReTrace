@@ -16,8 +16,10 @@ class PowerStatus(BaseModel):
     on_battery: bool = False
     percent: float | None = None
     is_low_battery: bool = False
+    is_vlm_low_battery: bool = False
     debounce_multiplier: float = 1.0
     pause_vlm: bool = False
+    vlm_pause_reason: str | None = None
 
 
 class MediaFilterResult(BaseModel):
@@ -33,6 +35,7 @@ def get_power_status(
     capture_config: CaptureConfig | None = None,
     vlm_config: VLMConfig | None = None,
     battery_reader: Callable[[], object | None] | None = None,
+    was_vlm_paused_low_battery: bool = False,
 ) -> PowerStatus:
     """Inspect system battery state via ``psutil`` (with safe desktop fallback)."""
     full_cfg = load_config() if (capture_config is None or vlm_config is None) else None
@@ -57,19 +60,46 @@ def get_power_status(
     percent = getattr(battery, "percent", None)
     on_battery = not bool(plugged)
     if not on_battery or percent is None:
+        pause_vlm = bool(on_battery and v_cfg.vlm_pause_on_battery)
         return PowerStatus(
             on_battery=on_battery,
             percent=float(percent) if percent is not None else None,
-            pause_vlm=bool(on_battery and v_cfg.vlm_pause_on_battery),
+            pause_vlm=pause_vlm,
+            vlm_pause_reason="Paused VLM extraction on battery power." if pause_vlm else None,
         )
 
-    is_low = float(percent) <= float(cap_cfg.low_battery_percent)
+    pct = float(percent)
+    is_low = pct <= float(cap_cfg.low_battery_percent)
+
+    vlm_threshold = float(v_cfg.vlm_low_battery_percent)
+    hysteresis = max(0.0, float(v_cfg.vlm_low_battery_hysteresis_percent))
+    resume_threshold = min(100.0, vlm_threshold + hysteresis)
+    if was_vlm_paused_low_battery:
+        is_vlm_low = pct < resume_threshold
+    else:
+        is_vlm_low = pct < vlm_threshold
+
+    pause_on_low = bool(is_vlm_low and v_cfg.vlm_pause_on_low_battery)
+    pause_vlm = bool(v_cfg.vlm_pause_on_battery or pause_on_low)
+    pause_reason: str | None = None
+    if v_cfg.vlm_pause_on_battery:
+        pause_reason = "Paused VLM extraction on battery power."
+    elif pause_on_low:
+        if was_vlm_paused_low_battery and pct >= vlm_threshold:
+            pause_reason = (
+                f"Paused VLM: low battery hysteresis ({pct:.0f}% < {resume_threshold:.0f}%)."
+            )
+        else:
+            pause_reason = f"Paused VLM: low battery ({pct:.0f}% < {vlm_threshold:.0f}%)."
+
     return PowerStatus(
         on_battery=True,
-        percent=float(percent),
+        percent=pct,
         is_low_battery=is_low,
+        is_vlm_low_battery=is_vlm_low,
         debounce_multiplier=cap_cfg.low_battery_debounce_multiplier if is_low else 1.0,
-        pause_vlm=bool(v_cfg.vlm_pause_on_battery or (is_low and v_cfg.pause_on_low_battery)),
+        pause_vlm=pause_vlm,
+        vlm_pause_reason=pause_reason,
     )
 
 

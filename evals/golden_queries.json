@@ -1,0 +1,1558 @@
+[
+  {
+    "query_id": "q_001",
+    "category": "Exact Codes",
+    "query": "sqlite3.OperationalError database is locked",
+    "target_capture_id": "cap_gold_001",
+    "captured_offset_ms": 14400000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "PowerShell - pytest tests/test_ingestion_gate.py",
+      "source_uri": "file:///d:/traceback/logs/worker_err.log",
+      "ui_text": "PS D:\\traceback> python -m ghosttrace.daemon --watch",
+      "ocr_text": "Traceback (most recent call last): File \"src/ghosttrace/storage/db.py\", line 492, in insert_capture_with_chunks sqlite3.OperationalError: database is locked",
+      "visual_summary": "Dark Windows Terminal window displaying a Python traceback ending in sqlite3.OperationalError database is locked."
+    }
+  },
+  {
+    "query_id": "q_002",
+    "category": "Exact Codes",
+    "query": "WinError 4551",
+    "target_capture_id": "cap_gold_002",
+    "captured_offset_ms": 18000000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "Administrator: PowerShell - AppLocker Policy Check",
+      "source_uri": "file:///d:/traceback/logs/dll_load.log",
+      "ui_text": "PS D:\\traceback> python -c \"import onnxruntime\"",
+      "ocr_text": "ImportError: DLL load failed while importing onnxruntime_pybind11_state: [WinError 4551] An Application Control policy has blocked this file.",
+      "visual_summary": "PowerShell console showing an ONNX Runtime DLL import failure with Windows error code WinError 4551."
+    }
+  },
+  {
+    "query_id": "q_003",
+    "category": "Exact Codes",
+    "query": "0x80070005 access denied",
+    "target_capture_id": "cap_gold_003",
+    "captured_offset_ms": 21600000,
+    "target_doc": {
+      "app_name": "code.exe",
+      "window_title": "uia_windows.py - traceback - Visual Studio Code",
+      "source_uri": "file:///d:/traceback/src/ghosttrace/extractors/uia_windows.py",
+      "ui_text": "DEBUG CONSOLE: COMError (-2147024891, 'Access is denied.')",
+      "ocr_text": "COMException HRESULT 0x80070005 access denied when reading elevated UI Automation tree node.",
+      "visual_summary": "VS Code editor with debug console highlighting COM HRESULT 0x80070005 access denied."
+    }
+  },
+  {
+    "query_id": "q_004",
+    "category": "Exact Codes",
+    "query": "git checkout -b fix/fts5-porter",
+    "target_capture_id": "cap_gold_004",
+    "captured_offset_ms": 25200000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "Git Bash - D:/traceback",
+      "source_uri": "file:///d:/traceback/.git/HEAD",
+      "ui_text": "admin@WORKSTATION MINGW64 /d/traceback (main)",
+      "ocr_text": "$ git checkout -b fix/fts5-porter\nSwitched to a new branch 'fix/fts5-porter'",
+      "visual_summary": "Terminal session running git checkout -b fix/fts5-porter in the traceback repository."
+    }
+  },
+  {
+    "query_id": "q_005",
+    "category": "Exact Codes",
+    "query": "PR #418",
+    "target_capture_id": "cap_gold_005",
+    "captured_offset_ms": 28800000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Implement WAL checkpoint scheduler by Harshith2876 · Pull Request #418 · Google Chrome",
+      "source_uri": "https://github.com/Harshith2876/Traceback/pull/418",
+      "ui_text": "Pull Request PR #418 Open Harshith2876 wants to merge 4 commits into main from feat/wal-checkpoint",
+      "ocr_text": "PR #418: Add periodic PRAGMA wal_checkpoint(PASSIVE) after 500 capture writes. 3 files changed +112 -18.",
+      "visual_summary": "GitHub pull request page for PR #418 showing diff stats and CI status checks."
+    }
+  },
+  {
+    "query_id": "q_006",
+    "category": "Exact Codes",
+    "query": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+    "target_capture_id": "cap_gold_006",
+    "captured_offset_ms": 32400000,
+    "target_doc": {
+      "app_name": "code.exe",
+      "window_title": "trace_events.json - logs - Visual Studio Code",
+      "source_uri": "file:///d:/traceback/logs/trace_events.json",
+      "ui_text": "{\"correlation_id\": \"f47ac10b-58cc-4372-a567-0e02b2c3d479\", \"status\": \"timeout\"}",
+      "ocr_text": "Span ID 9912 failed for request correlation_id f47ac10b-58cc-4372-a567-0e02b2c3d479 after 25000ms.",
+      "visual_summary": "JSON log viewer in VS Code displaying trace correlation UUID f47ac10b-58cc-4372-a567-0e02b2c3d479."
+    }
+  },
+  {
+    "query_id": "q_007",
+    "category": "Exact Codes",
+    "query": "uvicorn --port 8765",
+    "target_capture_id": "cap_gold_007",
+    "captured_offset_ms": 36000000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "PowerShell - uvicorn local API",
+      "source_uri": "file:///d:/traceback/scripts/serve.ps1",
+      "ui_text": "PS D:\\traceback> uvicorn ghosttrace.api:app --host 127.0.0.1 --port 8765 --reload",
+      "ocr_text": "INFO: Uvicorn running on http://127.0.0.1:8765 (Press CTRL+C to quit)",
+      "visual_summary": "Terminal running uvicorn --port 8765 local development server."
+    }
+  },
+  {
+    "query_id": "q_008",
+    "category": "Exact Codes",
+    "query": "ERR_CONNECTION_REFUSED localhost:9473",
+    "target_capture_id": "cap_gold_008",
+    "captured_offset_ms": 39600000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "localhost:9473/metrics - Google Chrome",
+      "source_uri": "http://localhost:9473/metrics",
+      "ui_text": "This site can't be reached localhost refused to connect. ERR_CONNECTION_REFUSED",
+      "ocr_text": "GET http://localhost:9473/metrics net::ERR_CONNECTION_REFUSED in DevTools Network panel.",
+      "visual_summary": "Chrome error page showing ERR_CONNECTION_REFUSED for localhost:9473."
+    }
+  },
+  {
+    "query_id": "q_009",
+    "category": "Exact Codes",
+    "query": "--max-old-space-size=8192",
+    "target_capture_id": "cap_gold_009",
+    "captured_offset_ms": 43200000,
+    "target_doc": {
+      "app_name": "code.exe",
+      "window_title": "package.json - web-ui - Visual Studio Code",
+      "source_uri": "file:///d:/projects/web-ui/package.json",
+      "ui_text": "\"build:prod\": \"NODE_OPTIONS=--max-old-space-size=8192 vite build\"",
+      "ocr_text": "FATAL ERROR: Reached heap limit Allocation failed. Fix by setting --max-old-space-size=8192.",
+      "visual_summary": "VS Code editing package.json build script with NODE_OPTIONS --max-old-space-size=8192."
+    }
+  },
+  {
+    "query_id": "q_010",
+    "category": "Exact Codes",
+    "query": "HTTP 422 Unprocessable Entity",
+    "target_capture_id": "cap_gold_010",
+    "captured_offset_ms": 46800000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Swagger UI - FastAPI Docs - Google Chrome",
+      "source_uri": "https://api.internal.dev/docs",
+      "ui_text": "Response code: HTTP 422 Unprocessable Entity - ValidationError field 'captured_at_ms'",
+      "ocr_text": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"body\",\"captured_at_ms\"],\"msg\":\"Input should be a valid integer\"}]}",
+      "visual_summary": "Swagger UI panel displaying an HTTP 422 Unprocessable Entity Pydantic validation response."
+    }
+  },
+  {
+    "query_id": "q_011",
+    "category": "Exact Codes",
+    "query": "commit 9e4c81b",
+    "target_capture_id": "cap_gold_011",
+    "captured_offset_ms": 50400000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Commit 9e4c81b · Harshith2876/Traceback - Google Chrome",
+      "source_uri": "https://github.com/Harshith2876/Traceback/commit/9e4c81b",
+      "ui_text": "commit 9e4c81b7f2d901a4 Fix pHash settle debouncer threshold under battery saver",
+      "ocr_text": "git show commit 9e4c81b: src/ghosttrace/capture/phash.py modified +24 -9 lines.",
+      "visual_summary": "GitHub commit detail view for commit 9e4c81b showing diff in phash.py."
+    }
+  },
+  {
+    "query_id": "q_012",
+    "category": "Exact Codes",
+    "query": "GHOSTTRACE_VLM_TIMEOUT_MS",
+    "target_capture_id": "cap_gold_012",
+    "captured_offset_ms": 54000000,
+    "target_doc": {
+      "app_name": "code.exe",
+      "window_title": ".env.local - traceback - Visual Studio Code",
+      "source_uri": "file:///d:/traceback/.env.local",
+      "ui_text": "GHOSTTRACE_VLM_TIMEOUT_MS=25000",
+      "ocr_text": "Environment configuration: GHOSTTRACE_VLM_TIMEOUT_MS=25000 overrides default SmolVLM2 request deadline.",
+      "visual_summary": "VS Code editor open on .env.local highlighting GHOSTTRACE_VLM_TIMEOUT_MS variable."
+    }
+  },
+  {
+    "query_id": "q_013",
+    "category": "Exact Codes",
+    "query": "ORA-12154 TNS could not resolve",
+    "target_capture_id": "cap_gold_013",
+    "captured_offset_ms": 57600000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "ORA-12154: TNS:could not resolve the connect identifier specified - Stack Overflow",
+      "source_uri": "https://stackoverflow.com/questions/5519201/ora-12154",
+      "ui_text": "ORA-12154 TNS could not resolve the connect identifier specified in tnsnames.ora",
+      "ocr_text": "Check TNS_ADMIN environment variable and verify service alias syntax when encountering ORA-12154.",
+      "visual_summary": "Stack Overflow thread explaining how to resolve ORA-12154 TNS connect identifier errors."
+    }
+  },
+  {
+    "query_id": "q_014",
+    "category": "Exact Codes",
+    "query": "ECONNRESET 10.0.42.19:6379",
+    "target_capture_id": "cap_gold_014",
+    "captured_offset_ms": 61200000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "PowerShell - Redis Worker Logs",
+      "source_uri": "file:///d:/logs/redis_client.log",
+      "ui_text": "[WARN] Redis socket hang up ECONNRESET 10.0.42.19:6379",
+      "ocr_text": "Error: read ECONNRESET 10.0.42.19:6379 at TCP.onStreamRead; retrying in 1500ms.",
+      "visual_summary": "Terminal tailing Redis client logs with ECONNRESET 10.0.42.19:6379."
+    }
+  },
+  {
+    "query_id": "q_015",
+    "category": "Exact Codes",
+    "query": "CVE-2024-3094",
+    "target_capture_id": "cap_gold_015",
+    "captured_offset_ms": 64800000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "NVD - CVE-2024-3094 - Google Chrome",
+      "source_uri": "https://nvd.nist.gov/vuln/detail/CVE-2024-3094",
+      "ui_text": "CVE-2024-3094 Detail CVSS 3.1 Score 10.0 CRITICAL xz-utils backdoor analysis",
+      "ocr_text": "Advisory CVE-2024-3094 affects liblzma versions 5.6.0 and 5.6.1 via malicious test archive injection.",
+      "visual_summary": "NIST NVD vulnerability advisory page for CVE-2024-3094."
+    }
+  },
+  {
+    "query_id": "q_016",
+    "category": "Exact Codes",
+    "query": "SIGSEGV core dumped 139",
+    "target_capture_id": "cap_gold_016",
+    "captured_offset_ms": 68400000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "Ubuntu WSL - cargo test",
+      "source_uri": "file:///d:/wsl/build.log",
+      "ui_text": "process didn't exit successfully: target/debug/deps/vec_index (status: 139, SIGSEGV)",
+      "ocr_text": "Segmentation fault (core dumped) - SIGSEGV status 139 in unsafe FFI pointer dereference.",
+      "visual_summary": "WSL terminal showing a Rust FFI test crash with SIGSEGV core dumped 139."
+    }
+  },
+  {
+    "query_id": "q_017",
+    "category": "Exact Codes",
+    "query": "fastembed==0.4.2",
+    "target_capture_id": "cap_gold_017",
+    "captured_offset_ms": 72000000,
+    "target_doc": {
+      "app_name": "code.exe",
+      "window_title": "requirements-lock.txt - traceback - Visual Studio Code",
+      "source_uri": "file:///d:/traceback/requirements-lock.txt",
+      "ui_text": "fastembed==0.4.2\nonnxruntime==1.19.2\ntokenizers==0.20.3",
+      "ocr_text": "Pinned dependency fastembed==0.4.2 verified compatible with Python 3.14 wheel cache.",
+      "visual_summary": "VS Code displaying pinned Python package requirements including fastembed==0.4.2."
+    }
+  },
+  {
+    "query_id": "q_018",
+    "category": "Exact Codes",
+    "query": "kubectl rollout undo deployment/auth-worker-v3",
+    "target_capture_id": "cap_gold_018",
+    "captured_offset_ms": 75600000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "PowerShell - prod-cluster-k8s",
+      "source_uri": "file:///d:/ops/runbook_k8s.md",
+      "ui_text": "PS> kubectl rollout undo deployment/auth-worker-v3 -n production",
+      "ocr_text": "deployment.apps/auth-worker-v3 rolled back to revision 14 after readiness probe failures.",
+      "visual_summary": "Terminal running kubectl rollout undo deployment/auth-worker-v3 in production namespace."
+    }
+  },
+  {
+    "query_id": "q_019",
+    "category": "Exact Codes",
+    "query": "pytest -k test_rrf_tiebreak_order",
+    "target_capture_id": "cap_gold_019",
+    "captured_offset_ms": 79200000,
+    "target_doc": {
+      "app_name": "code.exe",
+      "window_title": "test_hybrid_search.py - traceback - Visual Studio Code",
+      "source_uri": "file:///d:/traceback/tests/test_hybrid_search.py",
+      "ui_text": "python -m pytest -k test_rrf_tiebreak_order -vv",
+      "ocr_text": "1 passed in 0.14s: test_rrf_tiebreak_order verified deterministic ranking when RRF scores tie.",
+      "visual_summary": "VS Code integrated terminal running pytest -k test_rrf_tiebreak_order."
+    }
+  },
+  {
+    "query_id": "q_020",
+    "category": "Exact Codes",
+    "query": "chunks_fts rowid 48291",
+    "target_capture_id": "cap_gold_020",
+    "captured_offset_ms": 82800000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "sqlite3 - inspect_fts.sql",
+      "source_uri": "file:///d:/traceback/scripts/inspect_fts.sql",
+      "ui_text": "sqlite> SELECT chunk_id, capture_id FROM chunks_fts WHERE rowid = 48291;",
+      "ocr_text": "chk_88a19c02d4e1 | cap_0048291 | chunks_fts rowid 48291 verified intact by integrity-check.",
+      "visual_summary": "SQLite CLI inspecting chunks_fts rowid 48291."
+    }
+  },
+  {
+    "query_id": "q_021",
+    "category": "Semantic/Synonyms",
+    "query": "db crash during background write",
+    "target_capture_id": "cap_gold_021",
+    "captured_offset_ms": 15000000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "Console - Async Ingestion Runner",
+      "source_uri": "file:///d:/traceback/logs/ingest_thread.log",
+      "ui_text": "sqlite3.OperationalError: database is locked while committing transaction on worker thread",
+      "ocr_text": "Concurrent SQLite contention exception raised in daemon indexer pool when flushing batch rows.",
+      "visual_summary": "Terminal output showing sqlite3.OperationalError database is locked on an asynchronous worker thread."
+    }
+  },
+  {
+    "query_id": "q_022",
+    "category": "Semantic/Synonyms",
+    "query": "disadvantages of local vision models",
+    "target_capture_id": "cap_gold_022",
+    "captured_offset_ms": 18600000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Benchmarking SmolVLM2 on Consumer Laptops - Google Chrome",
+      "source_uri": "https://ml-engineering.dev/on-device-vlm-tradeoffs",
+      "ui_text": "Drawbacks of on-device VLM inference: high VRAM consumption, thermal throttling, and slower cold start latency.",
+      "ocr_text": "Key limitations of running multimodal neural weights offline without cloud GPU acceleration include battery drain.",
+      "visual_summary": "Technical blog article summarizing the drawbacks of on-device VLM execution on laptop hardware."
+    }
+  },
+  {
+    "query_id": "q_023",
+    "category": "Semantic/Synonyms",
+    "query": "cotton casual top",
+    "target_capture_id": "cap_gold_023",
+    "captured_offset_ms": 22200000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Buy Roadster Men Olive Crewneck T-Shirt - Myntra - Google Chrome",
+      "source_uri": "https://www.myntra.com/tshirts/roadster/olive-crewneck/2910412/buy",
+      "ui_text": "Roadster Men's Olive Crewneck T-Shirt | Breathable Jersey Knit Fabric | Rs. 599 M.R.P. Rs. 999 (40% OFF)",
+      "ocr_text": "Regular fit half-sleeve tee, soft combed yarn weave, machine wash cold, everyday street apparel.",
+      "visual_summary": "E-commerce product listing for a Men's Olive Crewneck T-Shirt with size selector S M L XL."
+    }
+  },
+  {
+    "query_id": "q_024",
+    "category": "Semantic/Synonyms",
+    "query": "automobile fuel economy",
+    "target_capture_id": "cap_gold_024",
+    "captured_offset_ms": 25800000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "2026 Hybrid Sedan Mileage & Highway Consumption Review - Google Chrome",
+      "source_uri": "https://autoguide.org/hybrid-sedan-mileage-review",
+      "ui_text": "Real-world petrol consumption measured 24.8 km per liter across mixed city and expressway driving.",
+      "ocr_text": "Efficiency comparison table: hybrid powertrain averages 4.1 liters per 100 km at 90 km/h cruise.",
+      "visual_summary": "Car review webpage comparing hybrid sedan mileage and liters-per-100km test figures."
+    }
+  },
+  {
+    "query_id": "q_025",
+    "category": "Semantic/Synonyms",
+    "query": "airline luggage allowance",
+    "target_capture_id": "cap_gold_025",
+    "captured_offset_ms": 29400000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "IndiGo Baggage Rules & Cabin Weight Limit - Google Chrome",
+      "source_uri": "https://www.goindigo.in/baggage-policy",
+      "ui_text": "Checked suitcase limit: 15 kg free per passenger on domestic flights. Cabin carry-on: 7 kg max.",
+      "ocr_text": "Excess weight fee applies per additional kilogram at airport check-in counters; dimensions 55x35x25 cm.",
+      "visual_summary": "Travel policy page detailing checked suitcase and cabin carry-on weight restrictions."
+    }
+  },
+  {
+    "query_id": "q_026",
+    "category": "Semantic/Synonyms",
+    "query": "physician appointment receipt",
+    "target_capture_id": "cap_gold_026",
+    "captured_offset_ms": 33000000,
+    "target_doc": {
+      "app_name": "explorer.exe",
+      "window_title": "clinic_consultation_invoice_nov.pdf - File Explorer",
+      "source_uri": "file:///d:/documents/medical/clinic_consultation_invoice_nov.pdf",
+      "ui_text": "Apollo Heart Clinic - Consultation Invoice #INV-8821 - Dr. Arvind Mehta (Cardiology Specialist) - Paid Rs. 1,200",
+      "ocr_text": "Patient OPD visit fee settled via UPI. Includes ECG diagnostic screening and follow-up prescription.",
+      "visual_summary": "PDF viewer preview of a medical clinic consultation invoice for a cardiology visit."
+    }
+  },
+  {
+    "query_id": "q_027",
+    "category": "Semantic/Synonyms",
+    "query": "renter lease agreement",
+    "target_capture_id": "cap_gold_027",
+    "captured_offset_ms": 36600000,
+    "target_doc": {
+      "app_name": "explorer.exe",
+      "window_title": "apartment_tenancy_contract_2026.pdf - File Explorer",
+      "source_uri": "file:///d:/documents/legal/apartment_tenancy_contract_2026.pdf",
+      "ui_text": "Residential Tenancy Contract: 11-month occupancy term, security deposit Rs. 1,00,000, monthly flat fee Rs. 28,000.",
+      "ocr_text": "Landlord and occupant covenants covering maintenance dues, notice period of 60 days, and utilities.",
+      "visual_summary": "Signed residential tenancy contract document open in Windows preview pane."
+    }
+  },
+  {
+    "query_id": "q_028",
+    "category": "Semantic/Synonyms",
+    "query": "salary tax deduction",
+    "target_capture_id": "cap_gold_028",
+    "captured_offset_ms": 40200000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "TRACES Form 16 Payroll Withholding Portal - Google Chrome",
+      "source_uri": "https://portal.payroll.in/form16-statement",
+      "ui_text": "Quarterly TDS Withholding Statement - Gross Compensation, Section 80C Exemptions, Net Income Remitted.",
+      "ocr_text": "Employer remittance challan BSR code 0510023 verified; cumulative fiscal withholding Rs. 1,42,500.",
+      "visual_summary": "Payroll web portal displaying Form 16 quarterly TDS withholding figures."
+    }
+  },
+  {
+    "query_id": "q_029",
+    "category": "Semantic/Synonyms",
+    "query": "laptop battery draining rapidly",
+    "target_capture_id": "cap_gold_029",
+    "captured_offset_ms": 43800000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "PowerShell - powercfg energy report",
+      "source_uri": "file:///d:/diagnostics/energy-report.html",
+      "ui_text": "Notebook power cell depleting fast: average discharge rate 34.6W while screen brightness at 70%.",
+      "ocr_text": "Design capacity 72,000 mWh vs full charge capacity 54,100 mWh; background indexing process keeping CPU awake.",
+      "visual_summary": "PowerShell diagnostics showing high notebook power discharge wattage and reduced cell capacity."
+    }
+  },
+  {
+    "query_id": "q_030",
+    "category": "Semantic/Synonyms",
+    "query": "wireless earbuds charging case",
+    "target_capture_id": "cap_gold_030",
+    "captured_offset_ms": 47400000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Sony WF-1000XM5 Bluetooth TWS Earphones - Amazon.in - Google Chrome",
+      "source_uri": "https://www.amazon.in/dp/B0C33XXS56",
+      "ui_text": "Bluetooth TWS Earphones with Magnetic USB-C Cradle, Active Noise Cancellation, 24-Hour Pocket Dock.",
+      "ocr_text": "Includes silicone tips, quick-power 3-minute boost for 60 minutes playback, multipoint pairing.",
+      "visual_summary": "Amazon product page showing black Bluetooth TWS earphones beside an open magnetic cradle."
+    }
+  },
+  {
+    "query_id": "q_031",
+    "category": "Semantic/Synonyms",
+    "query": "vegetarian dinner recipe",
+    "target_capture_id": "cap_gold_031",
+    "captured_offset_ms": 51000000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Smoky Paneer Tikka Masala Cooking Guide - Google Chrome",
+      "source_uri": "https://cookstudio.in/paneer-tikka-masala-guide",
+      "ui_text": "Plant-based evening meal: marinate cottage cheese cubes in spiced yogurt, char on cast-iron skillet, simmer in tomato gravy.",
+      "ocr_text": "Prep duration 25 mins, servings 4. Pair with garlic naan or jeera rice for a hearty meatless supper.",
+      "visual_summary": "Cooking blog featuring step-by-step photos of roasted paneer tikka simmering in rich curry."
+    }
+  },
+  {
+    "query_id": "q_032",
+    "category": "Semantic/Synonyms",
+    "query": "job interview preparation",
+    "target_capture_id": "cap_gold_032",
+    "captured_offset_ms": 54600000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Senior Backend Engineering Hiring Rubric & Behavioral Prompts - Google Chrome",
+      "source_uri": "https://careercoach.io/backend-hiring-rubric",
+      "ui_text": "Technical hiring checklist: distributed caching patterns, STAR leadership stories, and resume walkthrough.",
+      "ocr_text": "Practice explaining latency vs throughput tradeoffs cleanly to hiring panel engineers within 45 minutes.",
+      "visual_summary": "Career coaching webpage listing technical hiring topics and STAR behavioral question prompts."
+    }
+  },
+  {
+    "query_id": "q_033",
+    "category": "Semantic/Synonyms",
+    "query": "cloud server monthly invoice",
+    "target_capture_id": "cap_gold_033",
+    "captured_offset_ms": 58200000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "AWS Billing & Cost Management Statement - Google Chrome",
+      "source_uri": "https://console.aws.amazon.com/billing/home",
+      "ui_text": "AWS EC2 Compute Instance & S3 Storage Usage Charges for November 2026: Total Due $148.92.",
+      "ocr_text": "Breakdown: t3.medium on-demand hours $64.10, NAT Gateway data transfer $42.80, EBS gp3 volumes $42.02.",
+      "visual_summary": "AWS Billing dashboard showing November compute and storage line-item charges."
+    }
+  },
+  {
+    "query_id": "q_034",
+    "category": "Semantic/Synonyms",
+    "query": "wooden office desk",
+    "target_capture_id": "cap_gold_034",
+    "captured_offset_ms": 61800000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Solid Sheesham Teak Study Table Workstation - Urban Ladder - Google Chrome",
+      "source_uri": "https://www.urbanladder.com/products/teak-study-table",
+      "ui_text": "Handcrafted Teak Study Table & Ergonomic Home Workstation | 140 cm wide walnut finish with cable grommet.",
+      "ocr_text": "Natural timber grain, matte protective lacquer, steel underframe crossbars, 3-year warranty.",
+      "visual_summary": "Furniture store listing displaying a minimalist solid teak study table in a bright room."
+    }
+  },
+  {
+    "query_id": "q_035",
+    "category": "Semantic/Synonyms",
+    "query": "hiking trail weather forecast",
+    "target_capture_id": "cap_gold_035",
+    "captured_offset_ms": 65400000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Triund Ridge Mountain Trek Climate Outlook - Google Chrome",
+      "source_uri": "https://mountain-outlook.com/triund-ridge",
+      "ui_text": "Mountain trek rain probability and temperature outlook at 2,850m elevation: clear mornings, chilly 4C overnight.",
+      "ocr_text": "Wind gusts 18 km/h from northwest; pack waterproof shell for afternoon cloud buildup along ridge.",
+      "visual_summary": "Alpine meteorology chart showing hourly temperature and precipitation outlook for Triund trek."
+    }
+  },
+  {
+    "query_id": "q_036",
+    "category": "Semantic/Synonyms",
+    "query": "keyboard shortcut cheat sheet",
+    "target_capture_id": "cap_gold_036",
+    "captured_offset_ms": 69000000,
+    "target_doc": {
+      "app_name": "code.exe",
+      "window_title": "hotkey_reference.md - docs - Visual Studio Code",
+      "source_uri": "file:///d:/docs/hotkey_reference.md",
+      "ui_text": "VS Code Hotkey Bindings Reference Guide: Ctrl+P Quick Open, Ctrl+Shift+O Go to Symbol, Alt+Left Navigate Back.",
+      "ocr_text": "Multi-cursor editing: Ctrl+Alt+Down adds caret below; Ctrl+D selects next matching identifier.",
+      "visual_summary": "Markdown preview in VS Code organizing editor hotkey bindings in a two-column table."
+    }
+  },
+  {
+    "query_id": "q_037",
+    "category": "Semantic/Synonyms",
+    "query": "password manager vault backup",
+    "target_capture_id": "cap_gold_037",
+    "captured_offset_ms": 72600000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Bitwarden Encrypted Credential Export Guide - Google Chrome",
+      "source_uri": "https://bitwarden.com/help/encrypted-export",
+      "ui_text": "How to archive an encrypted credential store recovery export onto an offline USB drive.",
+      "ocr_text": "Select Argon2id KDF and .json encrypted format so master secret protects exported login records.",
+      "visual_summary": "Help documentation explaining offline encrypted credential export steps."
+    }
+  },
+  {
+    "query_id": "q_038",
+    "category": "Semantic/Synonyms",
+    "query": "smartphone cracked display repair",
+    "target_capture_id": "cap_gold_038",
+    "captured_offset_ms": 76200000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Pixel 8 Pro Shattered Screen Replacement Service Quote - Google Chrome",
+      "source_uri": "https://service.carehub.in/pixel-screen-replacement",
+      "ui_text": "Authorized mobile shattered glass & OLED panel replacement service quote: Rs. 11,400 including labor.",
+      "ocr_text": "Same-day turnaround 2 hours at Bengaluru service center; retains IP68 water resistance seal.",
+      "visual_summary": "Service center quote page showing OLED panel replacement pricing for a damaged mobile phone."
+    }
+  },
+  {
+    "query_id": "q_039",
+    "category": "Semantic/Synonyms",
+    "query": "mortgage interest rate calculator",
+    "target_capture_id": "cap_gold_039",
+    "captured_offset_ms": 79800000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "HDFC Home Loan EMI & Amortization Schedule - Google Chrome",
+      "source_uri": "https://finance.tools.in/home-loan-emi",
+      "ui_text": "Home loan principal Rs. 65,00,000 at 8.55% p.a. over 20 years -> Monthly EMI Rs. 56,574.",
+      "ocr_text": "Amortization breakdown shows principal vs borrowing cost ratio across 240 monthly payments.",
+      "visual_summary": "Online home loan EMI planner displaying donut chart of principal and borrowing cost."
+    }
+  },
+  {
+    "query_id": "q_040",
+    "category": "Semantic/Synonyms",
+    "query": "memory leak profiling tool",
+    "target_capture_id": "cap_gold_040",
+    "captured_offset_ms": 83400000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Memray Heap Allocation Growth Flamegraph - Google Chrome",
+      "source_uri": "http://localhost:8000/memray-flamegraph.html",
+      "ui_text": "Heap allocation growth diagnostics flamegraph: 612 MB retained inside _LockedConnection cursor buffers.",
+      "ocr_text": "Peak resident set size spiked during 50k vector deserialization loop; inspect resident object retainers.",
+      "visual_summary": "Interactive flamegraph visualizing Python heap allocation growth and retained RAM frames."
+    }
+  },
+  {
+    "query_id": "q_041",
+    "category": "Visual",
+    "query": "red deadlock flowchart",
+    "target_capture_id": "cap_gold_041",
+    "captured_offset_ms": 16200000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Mutex Contention Analysis - Excalidraw - Google Chrome",
+      "source_uri": "https://excalidraw.com/#room=deadlock-graph-01",
+      "ui_text": "Excalidraw Canvas: WorkerThread-1 -> Lock A -> Lock B -> WorkerThread-2",
+      "ocr_text": "Lock A held by Thread 1 waiting on Lock B held by Thread 2",
+      "visual_summary": "Hand-drawn Excalidraw diagram featuring a bright red circular deadlock flowchart between two thread nodes."
+    }
+  },
+  {
+    "query_id": "q_042",
+    "category": "Visual",
+    "query": "olive bomber jacket on myntra",
+    "target_capture_id": "cap_gold_042",
+    "captured_offset_ms": 19800000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Highlander Men Olive Green Solid Bomber Jacket - Myntra - Google Chrome",
+      "source_uri": "https://www.myntra.com/jackets/highlander/olive-bomber/1892401/buy",
+      "ui_text": "HIGHLANDER Men Olive Green Solid Bomber Jacket Rs. 1,399 M.R.P. Rs. 3,499 (60% OFF) Add to Bag",
+      "ocr_text": "Mock collar, full zip closure, ribbed hem, two slant side pockets, polyester lining.",
+      "visual_summary": "Myntra fashion product page showing a studio photo of a model wearing an olive green zip-up bomber jacket."
+    }
+  },
+  {
+    "query_id": "q_043",
+    "category": "Visual",
+    "query": "dark terminal stacktrace",
+    "target_capture_id": "cap_gold_043",
+    "captured_offset_ms": 23400000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "PowerShell - ghosttrace.daemon",
+      "source_uri": "file:///d:/traceback/src/ghosttrace/pipeline.py",
+      "ui_text": "PS D:\\traceback> python -m ghosttrace run",
+      "ocr_text": "Traceback (most recent call last): File \"pipeline.py\", line 148, in process_frame RuntimeError: VLM queue overflow",
+      "visual_summary": "Dark charcoal terminal window filled with highlighted red and white Python stacktrace lines."
+    }
+  },
+  {
+    "query_id": "q_044",
+    "category": "Visual",
+    "query": "blue bar chart quarterly revenue",
+    "target_capture_id": "cap_gold_044",
+    "captured_offset_ms": 27000000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "FY26 Financial Overview - Looker Studio - Google Chrome",
+      "source_uri": "https://lookerstudio.google.com/reporting/fy26-rev",
+      "ui_text": "Q1 $2.1M | Q2 $2.6M | Q3 $3.4M | Q4 $4.1M Net ARR",
+      "ocr_text": "Year-over-year SaaS expansion +38% across enterprise segment.",
+      "visual_summary": "Analytics dashboard displaying a vertical cobalt blue bar chart of quarterly revenue growth from Q1 to Q4."
+    }
+  },
+  {
+    "query_id": "q_045",
+    "category": "Visual",
+    "query": "whiteboard microservice architecture arrows",
+    "target_capture_id": "cap_gold_045",
+    "captured_offset_ms": 30600000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Event Bus Topology - Miro - Google Chrome",
+      "source_uri": "https://miro.com/app/board/uXjVN-arch-99/",
+      "ui_text": "API Gateway -> Kafka Topic -> Billing Service -> Postgres Read Replica",
+      "ocr_text": "Async event-driven fanout with dead-letter retry queue.",
+      "visual_summary": "Clean white Miro whiteboard canvas with connected microservice boxes and directional dashed arrows."
+    }
+  },
+  {
+    "query_id": "q_046",
+    "category": "Visual",
+    "query": "split screen diff green red",
+    "target_capture_id": "cap_gold_046",
+    "captured_offset_ms": 34200000,
+    "target_doc": {
+      "app_name": "code.exe",
+      "window_title": "indexer.py (Working Tree) - traceback - Visual Studio Code",
+      "source_uri": "file:///d:/traceback/src/ghosttrace/storage/indexer.py",
+      "ui_text": "Comparing HEAD vs Working Tree: pack_embedding and cosine_similarity",
+      "ocr_text": "- norm = math.sqrt(sum(v * v for v in vec)) + vec_arr = np.asarray(vec, dtype=np.float32)",
+      "visual_summary": "Side-by-side split screen code diff in VS Code with red deleted lines on the left and green added lines on the right."
+    }
+  },
+  {
+    "query_id": "q_047",
+    "category": "Visual",
+    "query": "pie chart memory allocation breakdown",
+    "target_capture_id": "cap_gold_047",
+    "captured_offset_ms": 37800000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Process RAM Profiler - Grafana - Google Chrome",
+      "source_uri": "http://localhost:3000/d/ram-profiler",
+      "ui_text": "ONNX Weights 48% | SQLite Page Cache 27% | Frame Ring Buffer 15% | Python Heap 10%",
+      "ocr_text": "Total RSS: 412 MB steady state during continuous screen capture.",
+      "visual_summary": "Grafana panel featuring a multicolored circular pie chart showing memory allocation breakdown across subsystems."
+    }
+  },
+  {
+    "query_id": "q_048",
+    "category": "Visual",
+    "query": "dark mode spotify album cover neon",
+    "target_capture_id": "cap_gold_048",
+    "captured_offset_ms": 41400000,
+    "target_doc": {
+      "app_name": "spotify.exe",
+      "window_title": "Midnight City - M83 - Spotify",
+      "source_uri": null,
+      "ui_text": "Now Playing: Midnight City - M83 - Hurry Up, We're Dreaming 02:14 / 04:03",
+      "ocr_text": "Synthwave Essentials Playlist - Liked Songs - Repeat Off",
+      "visual_summary": "Dark mode Spotify player displaying glowing neon magenta and cyan album cover artwork in the left corner."
+    }
+  },
+  {
+    "query_id": "q_049",
+    "category": "Visual",
+    "query": "yellow sticky notes kanban board",
+    "target_capture_id": "cap_gold_049",
+    "captured_offset_ms": 45000000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Sprint 14 Retro Board - FigJam - Google Chrome",
+      "source_uri": "https://www.figma.com/file/sprint14-retro",
+      "ui_text": "What went well | Needs improvement | Action items",
+      "ocr_text": "Add 10k retrieval benchmark; Ship hotkey bar v2; Fix FTS5 Porter tokenizer migration.",
+      "visual_summary": "FigJam board organized into three kanban columns covered with bright yellow square sticky notes."
+    }
+  },
+  {
+    "query_id": "q_050",
+    "category": "Visual",
+    "query": "sneakers white sole side profile",
+    "target_capture_id": "cap_gold_050",
+    "captured_offset_ms": 48600000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Nike Court Vision Low Next Nature Sneakers - Ajio - Google Chrome",
+      "source_uri": "https://www.ajio.com/nike-court-vision-low/p/469521001",
+      "ui_text": "Nike Court Vision Low Sneakers Rs. 4,995 Select UK Size 8 9 10",
+      "ocr_text": "Perforated toe box, stitched overlays, vulcanized rubber outsole.",
+      "visual_summary": "Clean studio product shot showing the side profile of navy suede sneakers with a crisp white rubber sole."
+    }
+  },
+  {
+    "query_id": "q_051",
+    "category": "Visual",
+    "query": "heatmap latency distribution percentiles",
+    "target_capture_id": "cap_gold_051",
+    "captured_offset_ms": 52200000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Search Service p99 Telemetry - Datadog - Google Chrome",
+      "source_uri": "https://app.datadoghq.com/dashboard/search-latency",
+      "ui_text": "p50: 14ms | p95: 38ms | p99: 84ms Bucketed Latency",
+      "ocr_text": "Dense cluster between 10ms and 25ms with minor spike at 14:00 UTC.",
+      "visual_summary": "Datadog telemetry view with an orange-and-purple grid heatmap illustrating request latency distribution percentiles."
+    }
+  },
+  {
+    "query_id": "q_052",
+    "category": "Visual",
+    "query": "minimalist login modal centered card",
+    "target_capture_id": "cap_gold_052",
+    "captured_offset_ms": 55800000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Auth UI Kit - Figma - Google Chrome",
+      "source_uri": "https://www.figma.com/design/auth-ui-kit-2026",
+      "ui_text": "Sign in to workspace | Email address | Continue with SSO",
+      "ocr_text": "Card width 400px, border radius 12px, subtle drop shadow on light slate background.",
+      "visual_summary": "Figma design canvas showcasing a minimalist white login modal inside a centered rounded card."
+    }
+  },
+  {
+    "query_id": "q_053",
+    "category": "Visual",
+    "query": "spreadsheet conditional formatting red cells",
+    "target_capture_id": "cap_gold_053",
+    "captured_offset_ms": 59400000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Latency Budget Tracker - Google Sheets - Google Chrome",
+      "source_uri": "https://docs.google.com/spreadsheets/d/1xBudgetSheet99",
+      "ui_text": "Module | Target ms | Actual ms | Status: OVER BUDGET",
+      "ocr_text": "Vector scan 2320ms exceeds 50ms budget threshold.",
+      "visual_summary": "Spreadsheet grid with several rows highlighted in light red cells via conditional formatting for budget overruns."
+    }
+  },
+  {
+    "query_id": "q_054",
+    "category": "Visual",
+    "query": "gantt timeline bars project roadmap",
+    "target_capture_id": "cap_gold_054",
+    "captured_offset_ms": 63000000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "ReTrace Q4 Launch Plan - Notion - Google Chrome",
+      "source_uri": "https://www.notion.so/retrace/Q4-Launch-Plan-8812",
+      "ui_text": "Phase 1 Ingestion | Phase 2 VLM Async | Phase 3 Eval Harness | Release v1.0",
+      "ocr_text": "Milestones spanning October through December with dependency connectors.",
+      "visual_summary": "Notion timeline view showing horizontal teal and indigo Gantt bars across weekly calendar columns."
+    }
+  },
+  {
+    "query_id": "q_055",
+    "category": "Visual",
+    "query": "wireframe mobile checkout screen",
+    "target_capture_id": "cap_gold_055",
+    "captured_offset_ms": 66600000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Cart Flow v2 - Figma - Google Chrome",
+      "source_uri": "https://www.figma.com/design/cart-flow-v2",
+      "ui_text": "Order Summary | Shipping Address | Apply Promo | Pay Now CTA",
+      "ocr_text": "390x844 iPhone 15 frame grayscale low-fidelity wireframe.",
+      "visual_summary": "Grayscale mobile app wireframe depicting a smartphone checkout screen with address block and Pay Now button."
+    }
+  },
+  {
+    "query_id": "q_056",
+    "category": "Time/App Filtered",
+    "query": "shirts on myntra in the last 30 min",
+    "target_capture_id": "cap_gold_056",
+    "captured_offset_ms": 720000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Men Casual Cotton Shirts - Myntra - Google Chrome",
+      "source_uri": "https://www.myntra.com/shirts/snitch/linen-casual-shirt/304112/buy",
+      "ui_text": "SNITCH Men Slim Fit Linen Casual Shirt Rs. 1,199 M.R.P. Rs. 2,399 (50% OFF)",
+      "ocr_text": "Button-down collar, curved hem, breathable casual shirts collection.",
+      "visual_summary": "Myntra browsing grid displaying slim fit casual linen shirts in beige and navy."
+    }
+  },
+  {
+    "query_id": "q_057",
+    "category": "Time/App Filtered",
+    "query": "python error in vs code yesterday",
+    "target_capture_id": "cap_gold_057",
+    "captured_offset_ms": 82800000,
+    "target_doc": {
+      "app_name": "code.exe",
+      "window_title": "query_parser.py - traceback - Visual Studio Code",
+      "source_uri": "file:///d:/traceback/src/ghosttrace/recall/query_parser.py",
+      "ui_text": "Python Traceback: ValueError: invalid literal for int() with base 10: 'thirty'",
+      "ocr_text": "Error raised in _extract_time_range line 731 while parsing relative day string.",
+      "visual_summary": "VS Code editor displaying a Python ValueError error squiggle and stacktrace in the bottom terminal."
+    }
+  },
+  {
+    "query_id": "q_058",
+    "category": "Time/App Filtered",
+    "query": "before zara zara song",
+    "target_capture_id": "cap_gold_058",
+    "captured_offset_ms": 7245000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "SQLite FTS5 Extension Docs - Google Chrome",
+      "source_uri": "https://www.sqlite.org/fts5.html",
+      "ui_text": "SQLite FTS5 Extension: Porter Stemming and BM25 Ranking Documentation",
+      "ocr_text": "Built-in auxiliary function bm25() returns negative score values where smaller is better.",
+      "visual_summary": "Chrome browser tab open to SQLite FTS5 documentation immediately before switching to Spotify."
+    },
+    "anchor_docs": [
+      {
+        "capture_id": "cap_anchor_zara_recent",
+        "captured_offset_ms": 7200000,
+        "app_name": "spotify.exe",
+        "window_title": "Zara Zara - Bombay Jayashri - Spotify",
+        "source_uri": null,
+        "ui_text": "Now Playing: Zara Zara - Bombay Jayashri (Rehnaa Hai Terre Dil Mein) on Spotify",
+        "ocr_text": "Spotify track Zara Zara song playing 00:42 / 04:58",
+        "visual_summary": "Spotify desktop player playing the Zara Zara song by Bombay Jayashri."
+      },
+      {
+        "capture_id": "cap_distractor_zara_old_before",
+        "captured_offset_ms": 864045000,
+        "app_name": "explorer.exe",
+        "window_title": "Downloads - File Explorer",
+        "source_uri": "file:///c:/users/admin/downloads",
+        "ui_text": "Old Downloads folder listing from 10 days ago",
+        "ocr_text": "setup_installer_v1.exe",
+        "visual_summary": "Windows File Explorer window showing old Downloads directory."
+      },
+      {
+        "capture_id": "cap_distractor_zara_old",
+        "captured_offset_ms": 864000000,
+        "app_name": "spotify.exe",
+        "window_title": "Zara Zara - Bombay Jayashri - Spotify",
+        "source_uri": null,
+        "ui_text": "Now Playing: Zara Zara - Bombay Jayashri (Rehnaa Hai Terre Dil Mein) on Spotify",
+        "ocr_text": "Spotify track Zara Zara song playing 01:15 / 04:58",
+        "visual_summary": "Spotify desktop player playing the Zara Zara song 10 days earlier."
+      }
+    ]
+  },
+  {
+    "query_id": "q_059",
+    "category": "Time/App Filtered",
+    "query": "docker build failed in terminal this morning",
+    "target_capture_id": "cap_gold_059",
+    "captured_offset_ms": 16200000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "PowerShell - docker compose build",
+      "source_uri": "file:///d:/services/Dockerfile",
+      "ui_text": "PS D:\\services> docker build -t retrace-worker:latest .",
+      "ocr_text": "ERROR: failed to solve: process \"/bin/sh -c pip install -r requirements.txt\" did not complete successfully: exit code 1",
+      "visual_summary": "Windows Terminal displaying a failed Docker image build step with red ERROR banner."
+    }
+  },
+  {
+    "query_id": "q_060",
+    "category": "Time/App Filtered",
+    "query": "pull request review on github last 2 hours",
+    "target_capture_id": "cap_gold_060",
+    "captured_offset_ms": 2700000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Add query plan compiler · Pull Request #422 · Harshith2876/Traceback - Google Chrome",
+      "source_uri": "https://github.com/Harshith2876/Traceback/pull/422/files",
+      "ui_text": "Pull Request Review: Files changed in query_parser.py - Requested changes on stopword stripping.",
+      "ocr_text": "Comment on line 1214: preserve numeric tokens inside FTS prefix queries.",
+      "visual_summary": "GitHub pull request review split diff screen with inline reviewer comments."
+    }
+  },
+  {
+    "query_id": "q_061",
+    "category": "Time/App Filtered",
+    "query": "rust lifetime error on stack overflow yesterday",
+    "target_capture_id": "cap_gold_061",
+    "captured_offset_ms": 93600000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Rust lifetime 'a does not live long enough in async closure - Stack Overflow",
+      "source_uri": "https://stackoverflow.com/questions/77412901/rust-lifetime-async",
+      "ui_text": "error[E0597]: borrowed value does not live long enough when spawning tokio task",
+      "ocr_text": "Accepted answer: move Arc clone into async move block to satisfy 'static lifetime bound.",
+      "visual_summary": "Stack Overflow Q&A explaining how to fix Rust E0597 lifetime errors in tokio tasks."
+    }
+  },
+  {
+    "query_id": "q_062",
+    "category": "Time/App Filtered",
+    "query": "running shoes on amazon 2 days ago",
+    "target_capture_id": "cap_gold_062",
+    "captured_offset_ms": 176400000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "ASICS Gel-Nimbus 26 Men Running Shoes - Amazon.in - Google Chrome",
+      "source_uri": "https://www.amazon.in/dp/B0CL92X112",
+      "ui_text": "ASICS Men's Gel-Nimbus 26 Neutral Running Shoes Rs. 13,999 Free Delivery",
+      "ocr_text": "FF Blast Plus Eco cushioning, PureGEL heel technology, breathable engineered knit upper.",
+      "visual_summary": "Amazon product page displaying blue and neon lime ASICS running shoes."
+    }
+  },
+  {
+    "query_id": "q_063",
+    "category": "Time/App Filtered",
+    "query": "kubernetes pod crash in terminal last night",
+    "target_capture_id": "cap_gold_063",
+    "captured_offset_ms": 59400000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "PowerShell - kubectl get pods",
+      "source_uri": "file:///d:/ops/k8s_events.log",
+      "ui_text": "payments-api-7d98c-k2m9p   0/1   CrashLoopBackOff   9   14m",
+      "ocr_text": "Last State: Terminated Reason: OOMKilled Exit Code: 137 in kubernetes worker node-04.",
+      "visual_summary": "Windows Terminal showing kubectl pod status table with CrashLoopBackOff."
+    }
+  },
+  {
+    "query_id": "q_064",
+    "category": "Time/App Filtered",
+    "query": "react hooks documentation in chrome earlier today",
+    "target_capture_id": "cap_gold_064",
+    "captured_offset_ms": 12600000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "useEffect – React Documentation - Google Chrome",
+      "source_uri": "https://react.dev/reference/react/useEffect",
+      "ui_text": "React Hooks Reference: useEffect(setup, dependencies?) Synchronizing with external systems",
+      "ocr_text": "Return a cleanup function from your Effect so subscriptions cancel cleanly on unmount.",
+      "visual_summary": "Official React documentation page in Chrome detailing useEffect hook syntax and examples."
+    }
+  },
+  {
+    "query_id": "q_065",
+    "category": "Time/App Filtered",
+    "query": "sql migration script in vscode 3 days ago",
+    "target_capture_id": "cap_gold_065",
+    "captured_offset_ms": 270000000,
+    "target_doc": {
+      "app_name": "code.exe",
+      "window_title": "004_add_fts5_porter.sql - migrations - Visual Studio Code",
+      "source_uri": "file:///d:/traceback/migrations/004_add_fts5_porter.sql",
+      "ui_text": "ALTER TABLE chunks RENAME TO chunks_legacy; CREATE VIRTUAL TABLE chunks_fts USING fts5(...);",
+      "ocr_text": "SQL migration script rebuilding FTS5 inverted index with tokenize='porter unicode61'.",
+      "visual_summary": "VS Code editor displaying an SQLite FTS5 table migration script."
+    }
+  },
+  {
+    "query_id": "q_066",
+    "category": "Time/App Filtered",
+    "query": "denim jeans on flipkart last week",
+    "target_capture_id": "cap_gold_066",
+    "captured_offset_ms": 691200000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Levi's 511 Slim Fit Men Blue Denim Jeans - Flipkart - Google Chrome",
+      "source_uri": "https://www.flipkart.com/levis-511-slim-men-blue-jeans/p/itm998123",
+      "ui_text": "Levi's 511 Slim Men Dark Blue Denim Jeans Rs. 1,899 Special Price 45% off",
+      "ocr_text": "Mid-rise stretch denim, 5-pocket styling, zip fly closure.",
+      "visual_summary": "Flipkart product page showing dark indigo slim fit denim jeans."
+    }
+  },
+  {
+    "query_id": "q_067",
+    "category": "Time/App Filtered",
+    "query": "fastapi middleware in vs code last 4 hours",
+    "target_capture_id": "cap_gold_067",
+    "captured_offset_ms": 5700000,
+    "target_doc": {
+      "app_name": "code.exe",
+      "window_title": "middleware.py - api - Visual Studio Code",
+      "source_uri": "file:///d:/traceback/src/ghosttrace/api/middleware.py",
+      "ui_text": "@app.middleware('http') async def add_process_time_header(request: Request, call_next):",
+      "ocr_text": "FastAPI Starlette CORSMiddleware and request latency logging header X-Process-Time.",
+      "visual_summary": "VS Code Python editor showing FastAPI HTTP middleware implementation."
+    }
+  },
+  {
+    "query_id": "q_068",
+    "category": "Time/App Filtered",
+    "query": "async await deadlock on chatgpt today",
+    "target_capture_id": "cap_gold_068",
+    "captured_offset_ms": 18000000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Fixing asyncio event loop deadlock - ChatGPT - Google Chrome",
+      "source_uri": "https://chatgpt.com/c/674a91b2-async-deadlock",
+      "ui_text": "Why calling loop.run_until_complete() inside an active async await coroutine deadlocks",
+      "ocr_text": "Use await asyncio.to_thread() for blocking SQLite calls instead of nested event loops.",
+      "visual_summary": "ChatGPT conversation showing code suggestions to avoid Python asyncio deadlocks."
+    }
+  },
+  {
+    "query_id": "q_069",
+    "category": "Time/App Filtered",
+    "query": "system design video on youtube yesterday",
+    "target_capture_id": "cap_gold_069",
+    "captured_offset_ms": 75600000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Consistent Hashing & Distributed KV Stores - System Design - YouTube",
+      "source_uri": "https://www.youtube.com/watch?v=sysdes8821",
+      "ui_text": "System Design Lecture: Consistent Hashing & Virtual Nodes Explained | 18:42 / 34:10",
+      "ocr_text": "Ring topology diagram showing shard rebalancing when node C leaves the cluster.",
+      "visual_summary": "YouTube system design video frame illustrating a circular consistent hashing ring diagram."
+    }
+  },
+  {
+    "query_id": "q_070",
+    "category": "Time/App Filtered",
+    "query": "invoice pdf in explorer 2 days ago",
+    "target_capture_id": "cap_gold_070",
+    "captured_offset_ms": 183600000,
+    "target_doc": {
+      "app_name": "explorer.exe",
+      "window_title": "Invoices 2026 - File Explorer",
+      "source_uri": "file:///d:/documents/invoices_2026",
+      "ui_text": "invoice_november_cloud_hosting.pdf | Date modified: 03-12-2026 | Size: 248 KB",
+      "ocr_text": "Selected PDF preview: Tax Invoice #INV-2026-114 total amount Rs. 14,500.",
+      "visual_summary": "Windows File Explorer details view highlighting invoice_november_cloud_hosting.pdf."
+    }
+  },
+  {
+    "query_id": "q_071",
+    "category": "Time/App Filtered",
+    "query": "podcast episode on spotify this morning",
+    "target_capture_id": "cap_gold_071",
+    "captured_offset_ms": 19800000,
+    "target_doc": {
+      "app_name": "spotify.exe",
+      "window_title": "Latent Space Podcast - Distributed Rust Systems - Spotify",
+      "source_uri": null,
+      "ui_text": "Podcast Episode: Latent Space - Lock-Free Queues and Raft Consensus in Rust 31:05 / 58:20",
+      "ocr_text": "Show notes discussing tokio runtime tuning, zero-copy parsing, and storage engines.",
+      "visual_summary": "Spotify podcast player showing the Latent Space episode playback bar and show notes."
+    }
+  },
+  {
+    "query_id": "q_072",
+    "category": "Time/App Filtered",
+    "query": "pytest fixture error after alembic upgrade",
+    "target_capture_id": "cap_gold_072",
+    "captured_offset_ms": 10620000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "PowerShell - pytest tests/",
+      "source_uri": "file:///d:/traceback/tests/conftest.py",
+      "ui_text": "ERROR at setup of test_fts_rebuild: FixtureLookupError: 'migrated_conn' not found",
+      "ocr_text": "pytest fixture error occurred in tests/test_db_schema.py during test collection.",
+      "visual_summary": "Terminal showing pytest FixtureLookupError red traceback in test_db_schema.py."
+    },
+    "anchor_docs": [
+      {
+        "capture_id": "cap_anchor_alembic_recent",
+        "captured_offset_ms": 10800000,
+        "app_name": "windowsterminal.exe",
+        "window_title": "PowerShell - alembic upgrade head",
+        "source_uri": "file:///d:/traceback/scripts/migrate_db.py",
+        "ui_text": "PS D:\\traceback> alembic upgrade head",
+        "ocr_text": "Running alembic upgrade 004_fts5_porter on local database... completed in 420ms.",
+        "visual_summary": "Windows Terminal executing alembic upgrade head script."
+      }
+    ]
+  },
+  {
+    "query_id": "q_073",
+    "category": "Time/App Filtered",
+    "query": "github issue before terminal benchmark",
+    "target_capture_id": "cap_gold_073",
+    "captured_offset_ms": 5520000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Eval harness tracking · Issue #425 · Harshith2876/Traceback - Google Chrome",
+      "source_uri": "https://github.com/Harshith2876/Traceback/issues/425",
+      "ui_text": "GitHub Issue #425: Measure BM25 vs Dense vs Hybrid RRF at 10,000 captures",
+      "ocr_text": "Track Recall@5, MRR, p50 and p95 latency across 4 query categories.",
+      "visual_summary": "Chrome tab showing GitHub Issue #425 checklist right before running the 10k evaluation suite."
+    },
+    "anchor_docs": [
+      {
+        "capture_id": "cap_anchor_benchmark_recent",
+        "captured_offset_ms": 5400000,
+        "app_name": "windowsterminal.exe",
+        "window_title": "PowerShell - terminal benchmark",
+        "source_uri": "file:///d:/traceback/evals/run_retrieval_eval.py",
+        "ui_text": "PS D:\\traceback> python evals/run_retrieval_eval.py --mode all",
+        "ocr_text": "Running terminal benchmark against 10k seeded SQLite corpus...",
+        "visual_summary": "Windows Terminal starting the retrieval benchmark."
+      }
+    ]
+  },
+  {
+    "query_id": "q_074",
+    "category": "Time/App Filtered",
+    "query": "tailwind navbar component on claude last 6 hours",
+    "target_capture_id": "cap_gold_074",
+    "captured_offset_ms": 11100000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Responsive Tailwind Navbar - Claude - Google Chrome",
+      "source_uri": "https://claude.ai/chat/99a1b2c3-navbar",
+      "ui_text": "Here is a sticky responsive Tailwind CSS navbar component with mobile hamburger drawer.",
+      "ocr_text": "<nav className='sticky top-0 z-50 backdrop-blur border-b border-slate-800'>",
+      "visual_summary": "Claude AI web chat rendering a Tailwind navbar React snippet."
+    }
+  },
+  {
+    "query_id": "q_075",
+    "category": "Time/App Filtered",
+    "query": "typescript config in vs code this week",
+    "target_capture_id": "cap_gold_075",
+    "captured_offset_ms": 259200000,
+    "target_doc": {
+      "app_name": "code.exe",
+      "window_title": "tsconfig.json - web-ui - Visual Studio Code",
+      "source_uri": "file:///d:/projects/web-ui/tsconfig.json",
+      "ui_text": "{\"compilerOptions\": {\"strict\": true, \"target\": \"ES2022\", \"moduleResolution\": \"bundler\"}}",
+      "ocr_text": "TypeScript config strict mode and path aliases @/* mapped to ./src/*.",
+      "visual_summary": "VS Code editor showing tsconfig.json compilerOptions."
+    }
+  },
+  {
+    "query_id": "q_076",
+    "category": "Visual",
+    "query": "green shirt on myntra a few days ago",
+    "target_capture_id": "cap_gold_076",
+    "captured_offset_ms": 259200000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Roadster Men Olive Green Casual Shirt - Myntra - Google Chrome",
+      "source_uri": "https://www.myntra.com/shirts/roadster/olive-green-casual/410293/buy",
+      "ui_text": "Roadster Men Olive Green Casual Shirt Rs. 899 M.R.P. Rs. 1,799 (50% OFF)",
+      "ocr_text": "Slim fit, spread collar, full sleeves, curved hem, casual cotton weave.",
+      "visual_summary": "Myntra product view showing a model wearing an olive green casual shirt."
+    }
+  },
+  {
+    "query_id": "q_077",
+    "category": "Visual",
+    "query": "that red flowchart from last week",
+    "target_capture_id": "cap_gold_077",
+    "captured_offset_ms": 604800000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Retry Backoff Decision Tree - Excalidraw - Google Chrome",
+      "source_uri": "https://excalidraw.com/#room=retry-backoff-red",
+      "ui_text": "Max Attempts -> Exponential Backoff -> Dead Letter Queue",
+      "ocr_text": "Retry threshold 5 attempts with jittered sleep window.",
+      "visual_summary": "Excalidraw canvas featuring a bright red retry backoff flowchart with decision diamonds."
+    }
+  },
+  {
+    "query_id": "q_078",
+    "category": "Visual",
+    "query": "blue bar chart 6 days ago",
+    "target_capture_id": "cap_gold_078",
+    "captured_offset_ms": 518400000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Endpoint Latency Benchmarks - Looker Studio - Google Chrome",
+      "source_uri": "https://lookerstudio.google.com/reporting/latency-q4",
+      "ui_text": "/search 42ms | /capture 18ms | /timeline 11ms | /summary 180ms",
+      "ocr_text": "p95 API latency comparison across production endpoints.",
+      "visual_summary": "Dashboard report displaying a vertical sky-blue bar chart of endpoint response times."
+    }
+  },
+  {
+    "query_id": "q_079",
+    "category": "Visual",
+    "query": "yellow kanban board 5 days back",
+    "target_capture_id": "cap_gold_079",
+    "captured_offset_ms": 432000000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "December Release Roadmap - Figma - Google Chrome",
+      "source_uri": "https://www.figma.com/board/roadmap-kanban-nov",
+      "ui_text": "Backlog | In Progress | Verified | Shipped",
+      "ocr_text": "Matrix cache optimization; 100-query benchmark; OCR noise harness.",
+      "visual_summary": "Whiteboard organized into four kanban board columns filled with bright yellow task cards."
+    }
+  },
+  {
+    "query_id": "q_080",
+    "category": "Visual",
+    "query": "dark mode terminal stacktrace last week",
+    "target_capture_id": "cap_gold_080",
+    "captured_offset_ms": 691200000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "PowerShell - cargo run --release",
+      "source_uri": "file:///d:/projects/rust-indexer/src/main.rs",
+      "ui_text": "thread 'tokio-runtime-worker' panicked at 'index out of bounds: the len is 4 but the index is 7'",
+      "ocr_text": "stack backtrace: 0: std::panicking::begin_panic_handler at src/main.rs:84",
+      "visual_summary": "Dark mode Windows Terminal window displaying a crimson Rust panic stacktrace."
+    }
+  },
+  {
+    "query_id": "q_081",
+    "category": "Time/App Filtered",
+    "query": "my hotel booking 10 days ago",
+    "target_capture_id": "cap_gold_081",
+    "captured_offset_ms": 864000000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Radisson Blu Hotel Booking Voucher - Booking.com - Google Chrome",
+      "source_uri": "https://www.booking.com/hotel/in/radisson-blu-blr.html",
+      "ui_text": "Booking.com Hotel Reservation #BK883920 - Radisson Blu Bengaluru - Check-in Dec 14",
+      "ocr_text": "2 Nights Superior King Room, Breakfast Included, Free Cancellation until Dec 12.",
+      "visual_summary": "Booking.com hotel booking summary card showing room details and check-in dates."
+    }
+  },
+  {
+    "query_id": "q_082",
+    "category": "Time/App Filtered",
+    "query": "amazon headphones 5 days back",
+    "target_capture_id": "cap_gold_082",
+    "captured_offset_ms": 432000000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Sony WH-1000XM5 Wireless Headphones - Amazon.in - Google Chrome",
+      "source_uri": "https://www.amazon.in/dp/B0CSPK7291",
+      "ui_text": "Sony WH-1000XM5 Industry Leading Wireless Active Noise Cancelling Headphones Rs. 24,990",
+      "ocr_text": "30-hour battery life, multipoint Bluetooth connection, crystal clear hands-free calling.",
+      "visual_summary": "Amazon product page displaying matte black over-ear wireless headphones."
+    }
+  },
+  {
+    "query_id": "q_083",
+    "category": "Time/App Filtered",
+    "query": "docker error in terminal 4 days ago",
+    "target_capture_id": "cap_gold_083",
+    "captured_offset_ms": 345600000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "PowerShell - docker compose up",
+      "source_uri": "file:///d:/services/docker-compose.yml",
+      "ui_text": "PS D:\\services> docker compose up -d",
+      "ocr_text": "docker: Error response from daemon: driver failed programming external connectivity on endpoint redis-cache: Bind for 0.0.0.0:6379 failed.",
+      "visual_summary": "Dark Windows Terminal showing a red Docker daemon port-binding error."
+    }
+  },
+  {
+    "query_id": "q_084",
+    "category": "Time/App Filtered",
+    "query": "github pull request 8 days ago",
+    "target_capture_id": "cap_gold_084",
+    "captured_offset_ms": 691200000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Add SQLite keyset cursor pagination · Pull Request #401 · Harshith2876/Traceback - Google Chrome",
+      "source_uri": "https://github.com/Harshith2876/Traceback/pull/401",
+      "ui_text": "Pull Request #401 Merged: Keyset cursor pagination on idx_captures_time for timeline strip",
+      "ocr_text": "8 commits merged into main; O(log N) pagination verified at 50k captures.",
+      "visual_summary": "GitHub pull request #401 page showing purple Merged badge and CI test summary."
+    }
+  },
+  {
+    "query_id": "q_085",
+    "category": "Time/App Filtered",
+    "query": "python async bug in vs code 6 days ago",
+    "target_capture_id": "cap_gold_085",
+    "captured_offset_ms": 518400000,
+    "target_doc": {
+      "app_name": "code.exe",
+      "window_title": "vlm_queue.py - traceback - Visual Studio Code",
+      "source_uri": "file:///d:/traceback/src/ghosttrace/capture/vlm_queue.py",
+      "ui_text": "RuntimeWarning: coroutine 'VLMWorker.drain' was never awaited in asyncio event loop",
+      "ocr_text": "Python async bug on line 118: missing await before self._drain_pending_frames().",
+      "visual_summary": "VS Code editor highlighting an unawaited Python asyncio coroutine warning."
+    }
+  },
+  {
+    "query_id": "q_086",
+    "category": "Noisy OCR",
+    "query": "highlander casual shirt price",
+    "target_capture_id": "cap_gold_086",
+    "captured_offset_ms": 54000000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Chrome Legacy Window",
+      "source_uri": "https://www.myntra.com/shirts/highlander/item-7721",
+      "ui_text": "",
+      "ocr_text": "MRP#4-5-99 Rs 575 HIGHLANDER Casual Sh1rt",
+      "visual_summary": ""
+    }
+  },
+  {
+    "query_id": "q_087",
+    "category": "Noisy OCR",
+    "query": "sqlite3 OperationalError database is locked",
+    "target_capture_id": "cap_gold_087",
+    "captured_offset_ms": 57600000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "Console Host",
+      "source_uri": "file:///d:/logs/ocr_dump_01.txt",
+      "ui_text": "",
+      "ocr_text": "sqllte3.0perat1onalError: databse ls Iocked",
+      "visual_summary": ""
+    }
+  },
+  {
+    "query_id": "q_088",
+    "category": "Noisy OCR",
+    "query": "hotel booking confirmation",
+    "target_capture_id": "cap_gold_088",
+    "captured_offset_ms": 61200000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Voucher PDF Viewer",
+      "source_uri": "https://www.booking.com/voucher/99812",
+      "ui_text": "",
+      "ocr_text": "HoteI Booklng Confirmati0n Check-ln 14 Dec I-IOPI",
+      "visual_summary": ""
+    }
+  },
+  {
+    "query_id": "q_089",
+    "category": "Noisy OCR",
+    "query": "barbaad song spotify",
+    "target_capture_id": "cap_gold_089",
+    "captured_offset_ms": 64800000,
+    "target_doc": {
+      "app_name": "spotify.exe",
+      "window_title": "Audio Player",
+      "source_uri": null,
+      "ui_text": "",
+      "ocr_text": "The Rlsh - Barbaad Playllst",
+      "visual_summary": ""
+    }
+  },
+  {
+    "query_id": "q_090",
+    "category": "Noisy OCR",
+    "query": "kubernetes pod crashloopbackoff",
+    "target_capture_id": "cap_gold_090",
+    "captured_offset_ms": 68400000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "SSH Session",
+      "source_uri": "file:///d:/logs/k8s_screen.txt",
+      "ui_text": "",
+      "ocr_text": "kubect1 get p0ds: auth-ap1-7f9b CrashL00pBack0ff Restarts 12",
+      "visual_summary": ""
+    }
+  },
+  {
+    "query_id": "q_091",
+    "category": "Noisy OCR",
+    "query": "python virtual environment activate",
+    "target_capture_id": "cap_gold_091",
+    "captured_offset_ms": 72000000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "Console Host",
+      "source_uri": "file:///d:/logs/venv_ocr.txt",
+      "ui_text": "",
+      "ocr_text": "Pyth0n virtual envlr0nment: .venv/b1n/act1vate.sh",
+      "visual_summary": ""
+    }
+  },
+  {
+    "query_id": "q_092",
+    "category": "Noisy OCR",
+    "query": "postgresql connection refused port 5432",
+    "target_capture_id": "cap_gold_092",
+    "captured_offset_ms": 75600000,
+    "target_doc": {
+      "app_name": "code.exe",
+      "window_title": "Output Pane",
+      "source_uri": "file:///d:/logs/pg_ocr.txt",
+      "ui_text": "",
+      "ocr_text": "psycopg2.0perat1onalError: PostgreSQI connect1on rcfused p0rt 54B2",
+      "visual_summary": ""
+    }
+  },
+  {
+    "query_id": "q_093",
+    "category": "Noisy OCR",
+    "query": "monthly electricity bill payment receipt",
+    "target_capture_id": "cap_gold_093",
+    "captured_offset_ms": 79200000,
+    "target_doc": {
+      "app_name": "explorer.exe",
+      "window_title": "Scanned Image Preview",
+      "source_uri": "file:///d:/scans/bescom_dec.png",
+      "ui_text": "",
+      "ocr_text": "BESCOM M0nthly Electrlclty B1ll Payrnent Rece1pt Rs. 2,840",
+      "visual_summary": ""
+    }
+  },
+  {
+    "query_id": "q_094",
+    "category": "Noisy OCR",
+    "query": "webpack bundle size analyzer report",
+    "target_capture_id": "cap_gold_094",
+    "captured_offset_ms": 82800000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Canvas Report",
+      "source_uri": "http://localhost:8888/report",
+      "ui_text": "",
+      "ocr_text": "Webp4ck Bund1e Slze Ana1yzer Rep0rt: vendor.chunk.js 1.84 MB",
+      "visual_summary": ""
+    }
+  },
+  {
+    "query_id": "q_095",
+    "category": "Noisy OCR",
+    "query": "machine learning gradient descent loss",
+    "target_capture_id": "cap_gold_095",
+    "captured_offset_ms": 86400000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Slide Deck Viewer",
+      "source_uri": "https://slides.local/ml-101",
+      "ui_text": "",
+      "ocr_text": "Mach1ne Learn1ng Grad1ent Desccnt Tralning L0ss Curve Epoch 40",
+      "visual_summary": ""
+    }
+  },
+  {
+    "query_id": "q_096",
+    "category": "Noisy OCR",
+    "query": "docker compose volume mount permission",
+    "target_capture_id": "cap_gold_096",
+    "captured_offset_ms": 90000000,
+    "target_doc": {
+      "app_name": "windowsterminal.exe",
+      "window_title": "WSL Console",
+      "source_uri": "file:///d:/logs/compose_ocr.txt",
+      "ui_text": "",
+      "ocr_text": "d0cker-compose volume m0unt permlss1on den1ed /var/lib/pgdata",
+      "visual_summary": ""
+    }
+  },
+  {
+    "query_id": "q_097",
+    "category": "Noisy OCR",
+    "query": "gitlab runner pipeline build failed",
+    "target_capture_id": "cap_gold_097",
+    "captured_offset_ms": 93600000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "CI Status View",
+      "source_uri": "https://gitlab.internal.dev/traceback/pipelines/9102",
+      "ui_text": "",
+      "ocr_text": "G1tLab Runner Plpe1ine Bu1ld Fa1led at Stage 2",
+      "visual_summary": ""
+    }
+  },
+  {
+    "query_id": "q_098",
+    "category": "Noisy OCR",
+    "query": "angular router navigation sidebar menu",
+    "target_capture_id": "cap_gold_098",
+    "captured_offset_ms": 97200000,
+    "target_doc": {
+      "app_name": "code.exe",
+      "window_title": "Editor Preview",
+      "source_uri": "file:///d:/projects/web-ui/src/Sidebar.ts",
+      "ui_text": "",
+      "ocr_text": "Angu1ar R0uter Nav1gation Sldebar Mcnu Component v18",
+      "visual_summary": ""
+    }
+  },
+  {
+    "query_id": "q_099",
+    "category": "Noisy OCR",
+    "query": "flight boarding pass terminal gate",
+    "target_capture_id": "cap_gold_099",
+    "captured_offset_ms": 100800000,
+    "target_doc": {
+      "app_name": "explorer.exe",
+      "window_title": "Ticket Preview",
+      "source_uri": "file:///d:/documents/boarding_pass.pdf",
+      "ui_text": "",
+      "ocr_text": "IndiGo Fl1ght Boarding Pass Term1nal 2 G4te B18",
+      "visual_summary": ""
+    }
+  },
+  {
+    "query_id": "q_100",
+    "category": "Noisy OCR",
+    "query": "quarterly sprint velocity burndown chart",
+    "target_capture_id": "cap_gold_100",
+    "captured_offset_ms": 104400000,
+    "target_doc": {
+      "app_name": "chrome.exe",
+      "window_title": "Agile Board Snapshot",
+      "source_uri": "https://jira.internal.dev/boards/42/burndown",
+      "ui_text": "",
+      "ocr_text": "Q4 Spr1nt VeIocity Burnd0wn Chart: 48 St0ry Po1nts",
+      "visual_summary": ""
+    }
+  }
+]

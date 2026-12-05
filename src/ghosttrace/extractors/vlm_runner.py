@@ -440,14 +440,15 @@ def should_run_vlm(
     cfg = config if config is not None else load_config().vlm
 
     effective_power = power_status
-    if effective_power is None and battery_reader is not None:
+    if effective_power is None:
         effective_power = get_power_status(vlm_config=cfg, battery_reader=battery_reader)
 
-    if effective_power is not None:
-        if effective_power.pause_vlm or (cfg.vlm_pause_on_battery and effective_power.on_battery):
-            return False, "Paused VLM extraction on battery power."
+    if effective_power.pause_vlm or (cfg.vlm_pause_on_battery and effective_power.on_battery):
+        return False, (effective_power.vlm_pause_reason or "Paused VLM extraction on battery power.")
 
     max_calls = int(cfg.vlm_max_calls_per_min)
+    if effective_power.on_battery:
+        max_calls = min(max_calls, int(cfg.vlm_max_calls_per_min_battery))
     if max_calls <= 0:
         return False, "Skipped VLM: vlm_max_calls_per_min <= 0."
 

@@ -619,8 +619,8 @@ def search_chunks_fts(
             cap.source_uri,
             cap.captured_at_ms
         FROM chunks_fts AS f
-        JOIN chunks AS c ON c.chunk_id = f.chunk_id
-        JOIN captures AS cap ON cap.capture_id = f.capture_id
+        JOIN chunks AS c ON c.rowid = f.rowid
+        JOIN captures AS cap ON cap.capture_id = c.capture_id
         WHERE {where_sql}
         ORDER BY rank ASC
         LIMIT ?

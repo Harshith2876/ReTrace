@@ -1,0 +1,4949 @@
+{
+  "generated_at_utc": "2026-12-05T10:24:34.696919+00:00",
+  "corpus": {
+    "db_path": "D:\\traceback\\evals\\.tmp_eval_10k.sqlite3",
+    "num_captures": 10110,
+    "num_chunks": 40410,
+    "num_golden_queries": 100,
+    "eval_now_ms": 1796463000000,
+    "seed": 42,
+    "rebuilt": true,
+    "embedder_dim": 384,
+    "embedder_type": "FastEmbedTextEmbedder"
+  },
+  "modes": {
+    "bm25": {
+      "mode": "bm25",
+      "overall": {
+        "count": 100,
+        "recall_at_5": 0.75,
+        "mrr": 0.7083,
+        "p50_latency_ms": 12.41,
+        "p95_latency_ms": 53.69,
+        "mean_latency_ms": 17.83
+      },
+      "by_category": {
+        "Exact Codes": {
+          "count": 20,
+          "recall_at_5": 1.0,
+          "mrr": 0.975,
+          "p50_latency_ms": 9.75,
+          "p95_latency_ms": 33.98,
+          "mean_latency_ms": 14.79
+        },
+        "Semantic/Synonyms": {
+          "count": 20,
+          "recall_at_5": 0.0,
+          "mrr": 0.0,
+          "p50_latency_ms": 6.47,
+          "p95_latency_ms": 66.04,
+          "mean_latency_ms": 15.1
+        },
+        "Visual": {
+          "count": 20,
+          "recall_at_5": 1.0,
+          "mrr": 0.95,
+          "p50_latency_ms": 15.82,
+          "p95_latency_ms": 53.98,
+          "mean_latency_ms": 20.57
+        },
+        "Time/App Filtered": {
+          "count": 25,
+          "recall_at_5": 1.0,
+          "mrr": 0.9733,
+          "p50_latency_ms": 16.82,
+          "p95_latency_ms": 40.3,
+          "mean_latency_ms": 17.66
+        },
+        "Noisy OCR": {
+          "count": 15,
+          "recall_at_5": 0.6667,
+          "mrr": 0.5333,
+          "p50_latency_ms": 15.1,
+          "p95_latency_ms": 51.27,
+          "mean_latency_ms": 22.13
+        }
+      },
+      "queries": [
+        {
+          "query_id": "q_001",
+          "category": "Exact Codes",
+          "query": "sqlite3.OperationalError database is locked",
+          "target_capture_id": "cap_gold_001",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 33.719,
+          "top_hit_ids": [
+            "cap_gold_021",
+            "cap_gold_001",
+            "cap_dist_00598",
+            "cap_dist_00118",
+            "cap_dist_00294"
+          ]
+        },
+        {
+          "query_id": "q_002",
+          "category": "Exact Codes",
+          "query": "WinError 4551",
+          "target_capture_id": "cap_gold_002",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 6.985,
+          "top_hit_ids": [
+            "cap_gold_002",
+            "cap_dist_04551",
+            "cap_dist_00295",
+            "cap_dist_00183",
+            "cap_dist_00215"
+          ]
+        },
+        {
+          "query_id": "q_003",
+          "category": "Exact Codes",
+          "query": "0x80070005 access denied",
+          "target_capture_id": "cap_gold_003",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 21.413,
+          "top_hit_ids": [
+            "cap_gold_003",
+            "cap_gold_066",
+            "cap_dist_00524",
+            "cap_dist_00428",
+            "cap_dist_00268"
+          ]
+        },
+        {
+          "query_id": "q_004",
+          "category": "Exact Codes",
+          "query": "git checkout -b fix/fts5-porter",
+          "target_capture_id": "cap_gold_004",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 25.136,
+          "top_hit_ids": [
+            "cap_gold_004",
+            "cap_dist_00025",
+            "cap_dist_00089",
+            "cap_dist_00313",
+            "cap_dist_00281"
+          ]
+        },
+        {
+          "query_id": "q_005",
+          "category": "Exact Codes",
+          "query": "PR #418",
+          "target_capture_id": "cap_gold_005",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 6.093,
+          "top_hit_ids": [
+            "cap_gold_005",
+            "cap_dist_00202",
+            "cap_dist_00362",
+            "cap_dist_00586",
+            "cap_dist_00186"
+          ]
+        },
+        {
+          "query_id": "q_006",
+          "category": "Exact Codes",
+          "query": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+          "target_capture_id": "cap_gold_006",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 4.064,
+          "top_hit_ids": [
+            "cap_gold_006",
+            "cap_dist_04372"
+          ]
+        },
+        {
+          "query_id": "q_007",
+          "category": "Exact Codes",
+          "query": "uvicorn --port 8765",
+          "target_capture_id": "cap_gold_007",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 6.752,
+          "top_hit_ids": [
+            "cap_gold_007",
+            "cap_gold_004",
+            "cap_gold_058",
+            "cap_gold_028",
+            "cap_gold_083"
+          ]
+        },
+        {
+          "query_id": "q_008",
+          "category": "Exact Codes",
+          "query": "ERR_CONNECTION_REFUSED localhost:9473",
+          "target_capture_id": "cap_gold_008",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 2.774,
+          "top_hit_ids": [
+            "cap_gold_008",
+            "cap_dist_09473"
+          ]
+        },
+        {
+          "query_id": "q_009",
+          "category": "Exact Codes",
+          "query": "--max-old-space-size=8192",
+          "target_capture_id": "cap_gold_009",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 10.482,
+          "top_hit_ids": [
+            "cap_gold_009",
+            "cap_gold_077",
+            "cap_dist_00004",
+            "cap_distractor_zara_old_before",
+            "cap_gold_071"
+          ]
+        },
+        {
+          "query_id": "q_010",
+          "category": "Exact Codes",
+          "query": "HTTP 422 Unprocessable Entity",
+          "target_capture_id": "cap_gold_010",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 19.708,
+          "top_hit_ids": [
+            "cap_gold_010",
+            "cap_dist_00422",
+            "cap_dist_04225",
+            "cap_dist_00258",
+            "cap_dist_00450"
+          ]
+        },
+        {
+          "query_id": "q_011",
+          "category": "Exact Codes",
+          "query": "commit 9e4c81b",
+          "target_capture_id": "cap_gold_011",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 12.031,
+          "top_hit_ids": [
+            "cap_gold_011",
+            "cap_dist_01064",
+            "cap_dist_03680",
+            "cap_dist_09622",
+            "cap_dist_01302"
+          ]
+        },
+        {
+          "query_id": "q_012",
+          "category": "Exact Codes",
+          "query": "GHOSTTRACE_VLM_TIMEOUT_MS",
+          "target_capture_id": "cap_gold_012",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 3.769,
+          "top_hit_ids": [
+            "cap_gold_012"
+          ]
+        },
+        {
+          "query_id": "q_013",
+          "category": "Exact Codes",
+          "query": "ORA-12154 TNS could not resolve",
+          "target_capture_id": "cap_gold_013",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 2.581,
+          "top_hit_ids": [
+            "cap_gold_013",
+            "cap_gold_051"
+          ]
+        },
+        {
+          "query_id": "q_014",
+          "category": "Exact Codes",
+          "query": "ECONNRESET 10.0.42.19:6379",
+          "target_capture_id": "cap_gold_014",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 22.48,
+          "top_hit_ids": [
+            "cap_gold_014",
+            "cap_gold_017",
+            "cap_gold_083",
+            "cap_gold_033",
+            "cap_gold_069"
+          ]
+        },
+        {
+          "query_id": "q_015",
+          "category": "Exact Codes",
+          "query": "CVE-2024-3094",
+          "target_capture_id": "cap_gold_015",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 9.025,
+          "top_hit_ids": [
+            "cap_gold_015",
+            "cap_dist_03094",
+            "cap_dist_02024"
+          ]
+        },
+        {
+          "query_id": "q_016",
+          "category": "Exact Codes",
+          "query": "SIGSEGV core dumped 139",
+          "target_capture_id": "cap_gold_016",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 6.777,
+          "top_hit_ids": [
+            "cap_gold_016",
+            "cap_dist_01391",
+            "cap_dist_01396",
+            "cap_dist_01395",
+            "cap_dist_01393"
+          ]
+        },
+        {
+          "query_id": "q_017",
+          "category": "Exact Codes",
+          "query": "fastembed==0.4.2",
+          "target_capture_id": "cap_gold_017",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 38.845,
+          "top_hit_ids": [
+            "cap_gold_017",
+            "cap_dist_01908",
+            "cap_dist_06210",
+            "cap_dist_09365",
+            "cap_dist_02941"
+          ]
+        },
+        {
+          "query_id": "q_018",
+          "category": "Exact Codes",
+          "query": "kubectl rollout undo deployment/auth-worker-v3",
+          "target_capture_id": "cap_gold_018",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 29.164,
+          "top_hit_ids": [
+            "cap_gold_018",
+            "cap_gold_063",
+            "cap_dist_00005",
+            "cap_gold_090",
+            "cap_dist_00110"
+          ]
+        },
+        {
+          "query_id": "q_019",
+          "category": "Exact Codes",
+          "query": "pytest -k test_rrf_tiebreak_order",
+          "target_capture_id": "cap_gold_019",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 30.69,
+          "top_hit_ids": [
+            "cap_gold_019",
+            "cap_dist_01160",
+            "cap_dist_01733",
+            "cap_dist_07987",
+            "cap_dist_07094"
+          ]
+        },
+        {
+          "query_id": "q_020",
+          "category": "Exact Codes",
+          "query": "chunks_fts rowid 48291",
+          "target_capture_id": "cap_gold_020",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 3.251,
+          "top_hit_ids": [
+            "cap_gold_020",
+            "cap_gold_065"
+          ]
+        },
+        {
+          "query_id": "q_021",
+          "category": "Semantic/Synonyms",
+          "query": "db crash during background write",
+          "target_capture_id": "cap_gold_021",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 66.564,
+          "top_hit_ids": [
+            "cap_dist_00883",
+            "cap_dist_01656"
+          ]
+        },
+        {
+          "query_id": "q_022",
+          "category": "Semantic/Synonyms",
+          "query": "disadvantages of local vision models",
+          "target_capture_id": "cap_gold_022",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 16.083,
+          "top_hit_ids": [
+            "cap_gold_050",
+            "cap_dist_00448",
+            "cap_dist_00224",
+            "cap_dist_00032",
+            "cap_dist_00384"
+          ]
+        },
+        {
+          "query_id": "q_023",
+          "category": "Semantic/Synonyms",
+          "query": "cotton casual top",
+          "target_capture_id": "cap_gold_023",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 15.127,
+          "top_hit_ids": [
+            "cap_gold_076",
+            "cap_dist_00001",
+            "cap_gold_045",
+            "cap_gold_069",
+            "cap_gold_032"
+          ]
+        },
+        {
+          "query_id": "q_024",
+          "category": "Semantic/Synonyms",
+          "query": "automobile fuel economy",
+          "target_capture_id": "cap_gold_024",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 2.276,
+          "top_hit_ids": []
+        },
+        {
+          "query_id": "q_025",
+          "category": "Semantic/Synonyms",
+          "query": "airline luggage allowance",
+          "target_capture_id": "cap_gold_025",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 12.97,
+          "top_hit_ids": [
+            "cap_dist_05128",
+            "cap_dist_04897",
+            "cap_dist_08072",
+            "cap_dist_02447",
+            "cap_dist_05086"
+          ]
+        },
+        {
+          "query_id": "q_026",
+          "category": "Semantic/Synonyms",
+          "query": "physician appointment receipt",
+          "target_capture_id": "cap_gold_026",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 4.589,
+          "top_hit_ids": [
+            "cap_dist_00004",
+            "cap_dist_00448",
+            "cap_dist_00224",
+            "cap_dist_00032",
+            "cap_dist_00384"
+          ]
+        },
+        {
+          "query_id": "q_027",
+          "category": "Semantic/Synonyms",
+          "query": "renter lease agreement",
+          "target_capture_id": "cap_gold_027",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 1.809,
+          "top_hit_ids": []
+        },
+        {
+          "query_id": "q_028",
+          "category": "Semantic/Synonyms",
+          "query": "salary tax deduction",
+          "target_capture_id": "cap_gold_028",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 3.113,
+          "top_hit_ids": [
+            "cap_dist_00448",
+            "cap_dist_00224",
+            "cap_dist_00032",
+            "cap_dist_00384",
+            "cap_dist_00512"
+          ]
+        },
+        {
+          "query_id": "q_029",
+          "category": "Semantic/Synonyms",
+          "query": "laptop battery draining rapidly",
+          "target_capture_id": "cap_gold_029",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 12.239,
+          "top_hit_ids": [
+            "cap_gold_022",
+            "cap_gold_085",
+            "cap_gold_011",
+            "cap_gold_082",
+            "cap_dist_06314"
+          ]
+        },
+        {
+          "query_id": "q_030",
+          "category": "Semantic/Synonyms",
+          "query": "wireless earbuds charging case",
+          "target_capture_id": "cap_gold_030",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 19.971,
+          "top_hit_ids": [
+            "cap_gold_033",
+            "cap_dist_00006",
+            "cap_gold_082",
+            "cap_dist_08175",
+            "cap_dist_01604"
+          ]
+        },
+        {
+          "query_id": "q_031",
+          "category": "Semantic/Synonyms",
+          "query": "vegetarian dinner recipe",
+          "target_capture_id": "cap_gold_031",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 2.156,
+          "top_hit_ids": []
+        },
+        {
+          "query_id": "q_032",
+          "category": "Semantic/Synonyms",
+          "query": "job interview preparation",
+          "target_capture_id": "cap_gold_032",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 4.191,
+          "top_hit_ids": [
+            "cap_dist_00029",
+            "cap_dist_00349",
+            "cap_dist_00477",
+            "cap_dist_00173",
+            "cap_dist_00557"
+          ]
+        },
+        {
+          "query_id": "q_033",
+          "category": "Semantic/Synonyms",
+          "query": "cloud server monthly invoice",
+          "target_capture_id": "cap_gold_033",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 8.527,
+          "top_hit_ids": [
+            "cap_gold_070",
+            "cap_gold_007",
+            "cap_dist_00003",
+            "cap_gold_026",
+            "cap_gold_022"
+          ]
+        },
+        {
+          "query_id": "q_034",
+          "category": "Semantic/Synonyms",
+          "query": "wooden office desk",
+          "target_capture_id": "cap_gold_034",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 43.65,
+          "top_hit_ids": [
+            "cap_dist_07720",
+            "cap_dist_07584",
+            "cap_dist_02148",
+            "cap_dist_07025",
+            "cap_dist_05657"
+          ]
+        },
+        {
+          "query_id": "q_035",
+          "category": "Semantic/Synonyms",
+          "query": "hiking trail weather forecast",
+          "target_capture_id": "cap_gold_035",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 3.831,
+          "top_hit_ids": []
+        },
+        {
+          "query_id": "q_036",
+          "category": "Semantic/Synonyms",
+          "query": "keyboard shortcut cheat sheet",
+          "target_capture_id": "cap_gold_036",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 3.189,
+          "top_hit_ids": []
+        },
+        {
+          "query_id": "q_037",
+          "category": "Semantic/Synonyms",
+          "query": "password manager vault backup",
+          "target_capture_id": "cap_gold_037",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 8.349,
+          "top_hit_ids": [
+            "cap_dist_00025",
+            "cap_dist_00089",
+            "cap_dist_00313",
+            "cap_dist_00281",
+            "cap_dist_00265"
+          ]
+        },
+        {
+          "query_id": "q_038",
+          "category": "Semantic/Synonyms",
+          "query": "smartphone cracked display repair",
+          "target_capture_id": "cap_gold_038",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 66.01,
+          "top_hit_ids": [
+            "cap_gold_055",
+            "cap_dist_00007",
+            "cap_gold_082",
+            "cap_gold_065",
+            "cap_gold_028"
+          ]
+        },
+        {
+          "query_id": "q_039",
+          "category": "Semantic/Synonyms",
+          "query": "mortgage interest rate calculator",
+          "target_capture_id": "cap_gold_039",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 4.355,
+          "top_hit_ids": [
+            "cap_gold_029"
+          ]
+        },
+        {
+          "query_id": "q_040",
+          "category": "Semantic/Synonyms",
+          "query": "memory leak profiling tool",
+          "target_capture_id": "cap_gold_040",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 2.991,
+          "top_hit_ids": [
+            "cap_gold_050"
+          ]
+        },
+        {
+          "query_id": "q_041",
+          "category": "Visual",
+          "query": "red deadlock flowchart",
+          "target_capture_id": "cap_gold_041",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 17.094,
+          "top_hit_ids": [
+            "cap_gold_041",
+            "cap_dist_00005",
+            "cap_gold_077",
+            "cap_gold_068",
+            "cap_gold_083"
+          ]
+        },
+        {
+          "query_id": "q_042",
+          "category": "Visual",
+          "query": "olive bomber jacket on myntra",
+          "target_capture_id": "cap_gold_042",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 3.381,
+          "top_hit_ids": [
+            "cap_gold_042",
+            "cap_dist_00002",
+            "cap_gold_076",
+            "cap_gold_023"
+          ]
+        },
+        {
+          "query_id": "q_043",
+          "category": "Visual",
+          "query": "dark terminal stacktrace",
+          "target_capture_id": "cap_gold_043",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 42.172,
+          "top_hit_ids": [
+            "cap_gold_080",
+            "cap_gold_043",
+            "cap_gold_057",
+            "cap_dist_00007",
+            "cap_gold_083"
+          ]
+        },
+        {
+          "query_id": "q_044",
+          "category": "Visual",
+          "query": "blue bar chart quarterly revenue",
+          "target_capture_id": "cap_gold_044",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 23.337,
+          "top_hit_ids": [
+            "cap_gold_044",
+            "cap_gold_078",
+            "cap_gold_100",
+            "cap_gold_028",
+            "cap_dist_00448"
+          ]
+        },
+        {
+          "query_id": "q_045",
+          "category": "Visual",
+          "query": "whiteboard microservice architecture arrows",
+          "target_capture_id": "cap_gold_045",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 13.86,
+          "top_hit_ids": [
+            "cap_gold_045",
+            "cap_dist_00110",
+            "cap_dist_00494",
+            "cap_dist_00158",
+            "cap_dist_00558"
+          ]
+        },
+        {
+          "query_id": "q_046",
+          "category": "Visual",
+          "query": "split screen diff green red",
+          "target_capture_id": "cap_gold_046",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 21.208,
+          "top_hit_ids": [
+            "cap_gold_060",
+            "cap_gold_046",
+            "cap_gold_011",
+            "cap_gold_005",
+            "cap_dist_00005"
+          ]
+        },
+        {
+          "query_id": "q_047",
+          "category": "Visual",
+          "query": "pie chart memory allocation breakdown",
+          "target_capture_id": "cap_gold_047",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 5.245,
+          "top_hit_ids": [
+            "cap_gold_047",
+            "cap_gold_040",
+            "cap_gold_039",
+            "cap_gold_009",
+            "cap_gold_100"
+          ]
+        },
+        {
+          "query_id": "q_048",
+          "category": "Visual",
+          "query": "dark mode spotify album cover neon",
+          "target_capture_id": "cap_gold_048",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 61.506,
+          "top_hit_ids": [
+            "cap_gold_048",
+            "cap_dist_00559",
+            "cap_dist_00255",
+            "cap_dist_00015",
+            "cap_dist_00287"
+          ]
+        },
+        {
+          "query_id": "q_049",
+          "category": "Visual",
+          "query": "yellow sticky notes kanban board",
+          "target_capture_id": "cap_gold_049",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 8.514,
+          "top_hit_ids": [
+            "cap_gold_049",
+            "cap_gold_079",
+            "cap_gold_099",
+            "cap_gold_074",
+            "cap_dist_00448"
+          ]
+        },
+        {
+          "query_id": "q_050",
+          "category": "Visual",
+          "query": "sneakers white sole side profile",
+          "target_capture_id": "cap_gold_050",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 4.438,
+          "top_hit_ids": [
+            "cap_gold_050",
+            "cap_gold_046",
+            "cap_gold_045",
+            "cap_gold_042",
+            "cap_dist_00110"
+          ]
+        },
+        {
+          "query_id": "q_051",
+          "category": "Visual",
+          "query": "heatmap latency distribution percentiles",
+          "target_capture_id": "cap_gold_051",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 41.996,
+          "top_hit_ids": [
+            "cap_gold_051",
+            "cap_gold_032",
+            "cap_dist_06610",
+            "cap_dist_02074",
+            "cap_dist_02042"
+          ]
+        },
+        {
+          "query_id": "q_052",
+          "category": "Visual",
+          "query": "minimalist login modal centered card",
+          "target_capture_id": "cap_gold_052",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 18.251,
+          "top_hit_ids": [
+            "cap_gold_052",
+            "cap_gold_037",
+            "cap_gold_034",
+            "cap_gold_038",
+            "cap_dist_09346"
+          ]
+        },
+        {
+          "query_id": "q_053",
+          "category": "Visual",
+          "query": "spreadsheet conditional formatting red cells",
+          "target_capture_id": "cap_gold_053",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 12.089,
+          "top_hit_ids": [
+            "cap_gold_053",
+            "cap_gold_029",
+            "cap_gold_037",
+            "cap_dist_00448",
+            "cap_dist_00224"
+          ]
+        },
+        {
+          "query_id": "q_054",
+          "category": "Visual",
+          "query": "gantt timeline bars project roadmap",
+          "target_capture_id": "cap_gold_054",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 11.274,
+          "top_hit_ids": [
+            "cap_gold_054",
+            "cap_gold_078",
+            "cap_gold_084",
+            "cap_gold_089",
+            "cap_dist_08365"
+          ]
+        },
+        {
+          "query_id": "q_055",
+          "category": "Visual",
+          "query": "wireframe mobile checkout screen",
+          "target_capture_id": "cap_gold_055",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 3.986,
+          "top_hit_ids": [
+            "cap_gold_055",
+            "cap_gold_074",
+            "cap_gold_038",
+            "cap_dist_00025",
+            "cap_dist_00089"
+          ]
+        },
+        {
+          "query_id": "q_056",
+          "category": "Time/App Filtered",
+          "query": "shirts on myntra in the last 30 min",
+          "target_capture_id": "cap_gold_056",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 12.574,
+          "top_hit_ids": [
+            "cap_gold_056"
+          ]
+        },
+        {
+          "query_id": "q_057",
+          "category": "Time/App Filtered",
+          "query": "python error in vs code yesterday",
+          "target_capture_id": "cap_gold_057",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 30.486,
+          "top_hit_ids": [
+            "cap_gold_057",
+            "cap_dist_00024",
+            "cap_gold_019",
+            "cap_dist_00453",
+            "cap_gold_017"
+          ]
+        },
+        {
+          "query_id": "q_058",
+          "category": "Time/App Filtered",
+          "query": "before zara zara song",
+          "target_capture_id": "cap_gold_058",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 16.883,
+          "top_hit_ids": [
+            "cap_gold_058",
+            "cap_dist_03342",
+            "cap_dist_05136",
+            "cap_dist_03015",
+            "cap_distractor_zara_old_before"
+          ]
+        },
+        {
+          "query_id": "q_059",
+          "category": "Time/App Filtered",
+          "query": "docker build failed in terminal this morning",
+          "target_capture_id": "cap_gold_059",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 39.064,
+          "top_hit_ids": [
+            "cap_gold_059",
+            "cap_gold_002",
+            "cap_dist_09912",
+            "cap_dist_02264"
+          ]
+        },
+        {
+          "query_id": "q_060",
+          "category": "Time/App Filtered",
+          "query": "pull request review on github last 2 hours",
+          "target_capture_id": "cap_gold_060",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 8.87,
+          "top_hit_ids": [
+            "cap_gold_060"
+          ]
+        },
+        {
+          "query_id": "q_061",
+          "category": "Time/App Filtered",
+          "query": "rust lifetime error on stack overflow yesterday",
+          "target_capture_id": "cap_gold_061",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 19.119,
+          "top_hit_ids": [
+            "cap_gold_061",
+            "cap_dist_00018",
+            "cap_dist_00530",
+            "cap_gold_013"
+          ]
+        },
+        {
+          "query_id": "q_062",
+          "category": "Time/App Filtered",
+          "query": "running shoes on amazon 2 days ago",
+          "target_capture_id": "cap_gold_062",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 35.536,
+          "top_hit_ids": [
+            "cap_gold_062"
+          ]
+        },
+        {
+          "query_id": "q_063",
+          "category": "Time/App Filtered",
+          "query": "kubernetes pod crash in terminal last night",
+          "target_capture_id": "cap_gold_063",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 4.023,
+          "top_hit_ids": [
+            "cap_gold_063",
+            "cap_gold_090",
+            "cap_gold_016"
+          ]
+        },
+        {
+          "query_id": "q_064",
+          "category": "Time/App Filtered",
+          "query": "react hooks documentation in chrome earlier today",
+          "target_capture_id": "cap_gold_064",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 24.439,
+          "top_hit_ids": [
+            "cap_gold_064",
+            "cap_gold_074",
+            "cap_gold_058",
+            "cap_dist_03279",
+            "cap_dist_07743"
+          ]
+        },
+        {
+          "query_id": "q_065",
+          "category": "Time/App Filtered",
+          "query": "sql migration script in vscode 3 days ago",
+          "target_capture_id": "cap_gold_065",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 21.927,
+          "top_hit_ids": [
+            "cap_gold_065"
+          ]
+        },
+        {
+          "query_id": "q_066",
+          "category": "Time/App Filtered",
+          "query": "denim jeans on flipkart last week",
+          "target_capture_id": "cap_gold_066",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 4.253,
+          "top_hit_ids": [
+            "cap_gold_066"
+          ]
+        },
+        {
+          "query_id": "q_067",
+          "category": "Time/App Filtered",
+          "query": "fastapi middleware in vs code last 4 hours",
+          "target_capture_id": "cap_gold_067",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 16.818,
+          "top_hit_ids": [
+            "cap_gold_067"
+          ]
+        },
+        {
+          "query_id": "q_068",
+          "category": "Time/App Filtered",
+          "query": "async await deadlock on chatgpt today",
+          "target_capture_id": "cap_gold_068",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 23.589,
+          "top_hit_ids": [
+            "cap_gold_068"
+          ]
+        },
+        {
+          "query_id": "q_069",
+          "category": "Time/App Filtered",
+          "query": "system design video on youtube yesterday",
+          "target_capture_id": "cap_gold_069",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 20.003,
+          "top_hit_ids": [
+            "cap_gold_069",
+            "cap_dist_04590",
+            "cap_dist_07406",
+            "cap_dist_09079",
+            "cap_dist_04742"
+          ]
+        },
+        {
+          "query_id": "q_070",
+          "category": "Time/App Filtered",
+          "query": "invoice pdf in explorer 2 days ago",
+          "target_capture_id": "cap_gold_070",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 7.867,
+          "top_hit_ids": [
+            "cap_gold_070",
+            "cap_dist_00064",
+            "cap_dist_00400",
+            "cap_dist_03375",
+            "cap_dist_05070"
+          ]
+        },
+        {
+          "query_id": "q_071",
+          "category": "Time/App Filtered",
+          "query": "podcast episode on spotify this morning",
+          "target_capture_id": "cap_gold_071",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 2.138,
+          "top_hit_ids": [
+            "cap_gold_071"
+          ]
+        },
+        {
+          "query_id": "q_072",
+          "category": "Time/App Filtered",
+          "query": "pytest fixture error after alembic upgrade",
+          "target_capture_id": "cap_gold_072",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 28.224,
+          "top_hit_ids": [
+            "cap_gold_072"
+          ]
+        },
+        {
+          "query_id": "q_073",
+          "category": "Time/App Filtered",
+          "query": "github issue before terminal benchmark",
+          "target_capture_id": "cap_gold_073",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 40.612,
+          "top_hit_ids": [
+            "cap_gold_073"
+          ]
+        },
+        {
+          "query_id": "q_074",
+          "category": "Time/App Filtered",
+          "query": "tailwind navbar component on claude last 6 hours",
+          "target_capture_id": "cap_gold_074",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 3.824,
+          "top_hit_ids": [
+            "cap_gold_074"
+          ]
+        },
+        {
+          "query_id": "q_075",
+          "category": "Time/App Filtered",
+          "query": "typescript config in vs code this week",
+          "target_capture_id": "cap_gold_075",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 3.338,
+          "top_hit_ids": [
+            "cap_gold_075",
+            "cap_gold_012"
+          ]
+        },
+        {
+          "query_id": "q_076",
+          "category": "Visual",
+          "query": "green shirt on myntra a few days ago",
+          "target_capture_id": "cap_gold_076",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 26.729,
+          "top_hit_ids": [
+            "cap_gold_076",
+            "cap_dist_00132",
+            "cap_dist_00372",
+            "cap_dist_00532",
+            "cap_dist_00084"
+          ]
+        },
+        {
+          "query_id": "q_077",
+          "category": "Visual",
+          "query": "that red flowchart from last week",
+          "target_capture_id": "cap_gold_077",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 14.552,
+          "top_hit_ids": [
+            "cap_gold_077",
+            "cap_dist_09775",
+            "cap_dist_04477",
+            "cap_dist_01403",
+            "cap_dist_05655"
+          ]
+        },
+        {
+          "query_id": "q_078",
+          "category": "Visual",
+          "query": "blue bar chart 6 days ago",
+          "target_capture_id": "cap_gold_078",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 24.585,
+          "top_hit_ids": [
+            "cap_gold_078",
+            "cap_dist_00131",
+            "cap_dist_00515",
+            "cap_dist_00371",
+            "cap_dist_00195"
+          ]
+        },
+        {
+          "query_id": "q_079",
+          "category": "Visual",
+          "query": "yellow kanban board 5 days back",
+          "target_capture_id": "cap_gold_079",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 3.549,
+          "top_hit_ids": [
+            "cap_gold_079"
+          ]
+        },
+        {
+          "query_id": "q_080",
+          "category": "Visual",
+          "query": "dark mode terminal stacktrace last week",
+          "target_capture_id": "cap_gold_080",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 53.589,
+          "top_hit_ids": [
+            "cap_gold_080",
+            "cap_dist_00007",
+            "cap_dist_00223",
+            "cap_dist_00319",
+            "cap_dist_00415"
+          ]
+        },
+        {
+          "query_id": "q_081",
+          "category": "Time/App Filtered",
+          "query": "my hotel booking 10 days ago",
+          "target_capture_id": "cap_gold_081",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 3.829,
+          "top_hit_ids": [
+            "cap_gold_081"
+          ]
+        },
+        {
+          "query_id": "q_082",
+          "category": "Time/App Filtered",
+          "query": "amazon headphones 5 days back",
+          "target_capture_id": "cap_gold_082",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 2.656,
+          "top_hit_ids": [
+            "cap_gold_082"
+          ]
+        },
+        {
+          "query_id": "q_083",
+          "category": "Time/App Filtered",
+          "query": "docker error in terminal 4 days ago",
+          "target_capture_id": "cap_gold_083",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 7.195,
+          "top_hit_ids": [
+            "cap_gold_083",
+            "cap_dist_00374",
+            "cap_dist_00518",
+            "cap_dist_00390",
+            "cap_dist_00534"
+          ]
+        },
+        {
+          "query_id": "q_084",
+          "category": "Time/App Filtered",
+          "query": "github pull request 8 days ago",
+          "target_capture_id": "cap_gold_084",
+          "rank": 3,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.333333,
+          "latency_ms": 5.692,
+          "top_hit_ids": [
+            "cap_dist_00346",
+            "cap_dist_00282",
+            "cap_gold_084"
+          ]
+        },
+        {
+          "query_id": "q_085",
+          "category": "Time/App Filtered",
+          "query": "python async bug in vs code 6 days ago",
+          "target_capture_id": "cap_gold_085",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 58.637,
+          "top_hit_ids": [
+            "cap_gold_085",
+            "cap_dist_00221",
+            "cap_dist_00381",
+            "cap_dist_05350",
+            "cap_dist_08963"
+          ]
+        },
+        {
+          "query_id": "q_086",
+          "category": "Noisy OCR",
+          "query": "highlander casual shirt price",
+          "target_capture_id": "cap_gold_086",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 28.184,
+          "top_hit_ids": [
+            "cap_gold_086",
+            "cap_dist_00002",
+            "cap_gold_038",
+            "cap_gold_056",
+            "cap_gold_066"
+          ]
+        },
+        {
+          "query_id": "q_087",
+          "category": "Noisy OCR",
+          "query": "sqlite3 OperationalError database is locked",
+          "target_capture_id": "cap_gold_087",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 26.464,
+          "top_hit_ids": [
+            "cap_gold_021",
+            "cap_gold_001",
+            "cap_dist_00598",
+            "cap_dist_00118",
+            "cap_dist_00294"
+          ]
+        },
+        {
+          "query_id": "q_088",
+          "category": "Noisy OCR",
+          "query": "hotel booking confirmation",
+          "target_capture_id": "cap_gold_088",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 3.89,
+          "top_hit_ids": [
+            "cap_dist_00003",
+            "cap_gold_088",
+            "cap_dist_00004",
+            "cap_gold_081"
+          ]
+        },
+        {
+          "query_id": "q_089",
+          "category": "Noisy OCR",
+          "query": "barbaad song spotify",
+          "target_capture_id": "cap_gold_089",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 10.652,
+          "top_hit_ids": [
+            "cap_gold_089",
+            "cap_gold_048",
+            "cap_dist_02227",
+            "cap_dist_01734",
+            "cap_dist_04759"
+          ]
+        },
+        {
+          "query_id": "q_090",
+          "category": "Noisy OCR",
+          "query": "kubernetes pod crashloopbackoff",
+          "target_capture_id": "cap_gold_090",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 3.995,
+          "top_hit_ids": [
+            "cap_gold_063",
+            "cap_gold_071"
+          ]
+        },
+        {
+          "query_id": "q_091",
+          "category": "Noisy OCR",
+          "query": "python virtual environment activate",
+          "target_capture_id": "cap_gold_091",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 49.449,
+          "top_hit_ids": [
+            "cap_gold_091",
+            "cap_dist_09365",
+            "cap_dist_02941",
+            "cap_dist_07363",
+            "cap_dist_04773"
+          ]
+        },
+        {
+          "query_id": "q_092",
+          "category": "Noisy OCR",
+          "query": "postgresql connection refused port 5432",
+          "target_capture_id": "cap_gold_092",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 21.762,
+          "top_hit_ids": [
+            "cap_gold_008",
+            "cap_gold_004",
+            "cap_gold_007",
+            "cap_gold_058",
+            "cap_dist_05432"
+          ]
+        },
+        {
+          "query_id": "q_093",
+          "category": "Noisy OCR",
+          "query": "monthly electricity bill payment receipt",
+          "target_capture_id": "cap_gold_093",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 14.325,
+          "top_hit_ids": [
+            "cap_gold_039",
+            "cap_gold_093",
+            "cap_gold_063",
+            "cap_dist_00004",
+            "cap_gold_045"
+          ]
+        },
+        {
+          "query_id": "q_094",
+          "category": "Noisy OCR",
+          "query": "webpack bundle size analyzer report",
+          "target_capture_id": "cap_gold_094",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 10.256,
+          "top_hit_ids": [
+            "cap_gold_075",
+            "cap_gold_078",
+            "cap_dist_05395",
+            "cap_dist_01444",
+            "cap_dist_02863"
+          ]
+        },
+        {
+          "query_id": "q_095",
+          "category": "Noisy OCR",
+          "query": "machine learning gradient descent loss",
+          "target_capture_id": "cap_gold_095",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 3.37,
+          "top_hit_ids": [
+            "cap_gold_095",
+            "cap_gold_023"
+          ]
+        },
+        {
+          "query_id": "q_096",
+          "category": "Noisy OCR",
+          "query": "docker compose volume mount permission",
+          "target_capture_id": "cap_gold_096",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 10.279,
+          "top_hit_ids": [
+            "cap_gold_083",
+            "cap_gold_096",
+            "cap_dist_00007",
+            "cap_gold_059",
+            "cap_gold_035"
+          ]
+        },
+        {
+          "query_id": "q_097",
+          "category": "Noisy OCR",
+          "query": "gitlab runner pipeline build failed",
+          "target_capture_id": "cap_gold_097",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 55.522,
+          "top_hit_ids": [
+            "cap_gold_097"
+          ]
+        },
+        {
+          "query_id": "q_098",
+          "category": "Noisy OCR",
+          "query": "angular router navigation sidebar menu",
+          "target_capture_id": "cap_gold_098",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 15.099,
+          "top_hit_ids": [
+            "cap_dist_07561",
+            "cap_dist_08477",
+            "cap_dist_01590",
+            "cap_dist_01072",
+            "cap_dist_02233"
+          ]
+        },
+        {
+          "query_id": "q_099",
+          "category": "Noisy OCR",
+          "query": "flight boarding pass terminal gate",
+          "target_capture_id": "cap_gold_099",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 37.371,
+          "top_hit_ids": [
+            "cap_gold_099",
+            "cap_gold_025",
+            "cap_gold_079",
+            "cap_gold_049",
+            "cap_dist_01160"
+          ]
+        },
+        {
+          "query_id": "q_100",
+          "category": "Noisy OCR",
+          "query": "quarterly sprint velocity burndown chart",
+          "target_capture_id": "cap_gold_100",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 41.332,
+          "top_hit_ids": [
+            "cap_gold_044",
+            "cap_gold_100",
+            "cap_gold_028",
+            "cap_dist_00448",
+            "cap_dist_00224"
+          ]
+        }
+      ]
+    },
+    "dense": {
+      "mode": "dense",
+      "overall": {
+        "count": 100,
+        "recall_at_5": 0.93,
+        "mrr": 0.8675,
+        "p50_latency_ms": 26.1,
+        "p95_latency_ms": 44.56,
+        "mean_latency_ms": 29.07
+      },
+      "by_category": {
+        "Exact Codes": {
+          "count": 20,
+          "recall_at_5": 0.95,
+          "mrr": 0.8625,
+          "p50_latency_ms": 27.84,
+          "p95_latency_ms": 45.21,
+          "mean_latency_ms": 31.04
+        },
+        "Semantic/Synonyms": {
+          "count": 20,
+          "recall_at_5": 0.85,
+          "mrr": 0.825,
+          "p50_latency_ms": 22.2,
+          "p95_latency_ms": 37.44,
+          "mean_latency_ms": 27.41
+        },
+        "Visual": {
+          "count": 20,
+          "recall_at_5": 0.95,
+          "mrr": 0.95,
+          "p50_latency_ms": 25.73,
+          "p95_latency_ms": 35.37,
+          "mean_latency_ms": 25.82
+        },
+        "Time/App Filtered": {
+          "count": 25,
+          "recall_at_5": 1.0,
+          "mrr": 0.9733,
+          "p50_latency_ms": 26.27,
+          "p95_latency_ms": 55.19,
+          "mean_latency_ms": 32.05
+        },
+        "Noisy OCR": {
+          "count": 15,
+          "recall_at_5": 0.8667,
+          "mrr": 0.6444,
+          "p50_latency_ms": 29.53,
+          "p95_latency_ms": 36.38,
+          "mean_latency_ms": 28.02
+        }
+      },
+      "queries": [
+        {
+          "query_id": "q_001",
+          "category": "Exact Codes",
+          "query": "sqlite3.OperationalError database is locked",
+          "target_capture_id": "cap_gold_001",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 38.634,
+          "top_hit_ids": [
+            "cap_gold_021",
+            "cap_gold_001",
+            "cap_dist_00454",
+            "cap_dist_00182",
+            "cap_dist_00198"
+          ]
+        },
+        {
+          "query_id": "q_002",
+          "category": "Exact Codes",
+          "query": "WinError 4551",
+          "target_capture_id": "cap_gold_002",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 41.185,
+          "top_hit_ids": [
+            "cap_dist_00455",
+            "cap_dist_00327",
+            "cap_dist_00407",
+            "cap_dist_00439",
+            "cap_dist_00471"
+          ]
+        },
+        {
+          "query_id": "q_003",
+          "category": "Exact Codes",
+          "query": "0x80070005 access denied",
+          "target_capture_id": "cap_gold_003",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 36.713,
+          "top_hit_ids": [
+            "cap_gold_003",
+            "cap_dist_00408",
+            "cap_dist_00328",
+            "cap_dist_00488",
+            "cap_dist_00600"
+          ]
+        },
+        {
+          "query_id": "q_004",
+          "category": "Exact Codes",
+          "query": "git checkout -b fix/fts5-porter",
+          "target_capture_id": "cap_gold_004",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 44.215,
+          "top_hit_ids": [
+            "cap_gold_004",
+            "cap_dist_00265",
+            "cap_dist_00425",
+            "cap_dist_00345",
+            "cap_dist_00585"
+          ]
+        },
+        {
+          "query_id": "q_005",
+          "category": "Exact Codes",
+          "query": "PR #418",
+          "target_capture_id": "cap_gold_005",
+          "rank": 4,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.25,
+          "latency_ms": 42.03,
+          "top_hit_ids": [
+            "cap_gold_086",
+            "cap_dist_00298",
+            "cap_dist_00410",
+            "cap_gold_005",
+            "cap_dist_00186"
+          ]
+        },
+        {
+          "query_id": "q_006",
+          "category": "Exact Codes",
+          "query": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+          "target_capture_id": "cap_gold_006",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 64.132,
+          "top_hit_ids": [
+            "cap_gold_006",
+            "cap_gold_020",
+            "cap_gold_001",
+            "cap_gold_011",
+            "cap_gold_017"
+          ]
+        },
+        {
+          "query_id": "q_007",
+          "category": "Exact Codes",
+          "query": "uvicorn --port 8765",
+          "target_capture_id": "cap_gold_007",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 30.315,
+          "top_hit_ids": [
+            "cap_gold_007",
+            "cap_dist_00167",
+            "cap_dist_00087",
+            "cap_dist_00327",
+            "cap_dist_00279"
+          ]
+        },
+        {
+          "query_id": "q_008",
+          "category": "Exact Codes",
+          "query": "ERR_CONNECTION_REFUSED localhost:9473",
+          "target_capture_id": "cap_gold_008",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 25.32,
+          "top_hit_ids": [
+            "cap_gold_008",
+            "cap_gold_003",
+            "cap_dist_00167",
+            "cap_dist_00071",
+            "cap_dist_00279"
+          ]
+        },
+        {
+          "query_id": "q_009",
+          "category": "Exact Codes",
+          "query": "--max-old-space-size=8192",
+          "target_capture_id": "cap_gold_009",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 25.694,
+          "top_hit_ids": [
+            "cap_gold_009",
+            "cap_dist_08606",
+            "cap_dist_08143",
+            "cap_dist_04105",
+            "cap_dist_01897"
+          ]
+        },
+        {
+          "query_id": "q_010",
+          "category": "Exact Codes",
+          "query": "HTTP 422 Unprocessable Entity",
+          "target_capture_id": "cap_gold_010",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 28.012,
+          "top_hit_ids": [
+            "cap_gold_010",
+            "cap_dist_00066",
+            "cap_dist_00306",
+            "cap_dist_00466",
+            "cap_dist_00034"
+          ]
+        },
+        {
+          "query_id": "q_011",
+          "category": "Exact Codes",
+          "query": "commit 9e4c81b",
+          "target_capture_id": "cap_gold_011",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 23.242,
+          "top_hit_ids": [
+            "cap_gold_005",
+            "cap_gold_011",
+            "cap_gold_084",
+            "cap_gold_063",
+            "cap_dist_08698"
+          ]
+        },
+        {
+          "query_id": "q_012",
+          "category": "Exact Codes",
+          "query": "GHOSTTRACE_VLM_TIMEOUT_MS",
+          "target_capture_id": "cap_gold_012",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 24.19,
+          "top_hit_ids": [
+            "cap_gold_012",
+            "cap_gold_043",
+            "cap_dist_07509",
+            "cap_dist_03285",
+            "cap_dist_07189"
+          ]
+        },
+        {
+          "query_id": "q_013",
+          "category": "Exact Codes",
+          "query": "ORA-12154 TNS could not resolve",
+          "target_capture_id": "cap_gold_013",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 27.677,
+          "top_hit_ids": [
+            "cap_gold_013",
+            "cap_dist_00322",
+            "cap_dist_00402",
+            "cap_dist_00162",
+            "cap_dist_00194"
+          ]
+        },
+        {
+          "query_id": "q_014",
+          "category": "Exact Codes",
+          "query": "ECONNRESET 10.0.42.19:6379",
+          "target_capture_id": "cap_gold_014",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 23.345,
+          "top_hit_ids": [
+            "cap_gold_014",
+            "cap_dist_07163",
+            "cap_dist_01391",
+            "cap_dist_09513",
+            "cap_dist_07117"
+          ]
+        },
+        {
+          "query_id": "q_015",
+          "category": "Exact Codes",
+          "query": "CVE-2024-3094",
+          "target_capture_id": "cap_gold_015",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 25.929,
+          "top_hit_ids": [
+            "cap_gold_015",
+            "cap_dist_00003",
+            "cap_gold_093",
+            "cap_gold_070",
+            "cap_gold_086"
+          ]
+        },
+        {
+          "query_id": "q_016",
+          "category": "Exact Codes",
+          "query": "SIGSEGV core dumped 139",
+          "target_capture_id": "cap_gold_016",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 17.218,
+          "top_hit_ids": [
+            "cap_gold_016",
+            "cap_dist_04043",
+            "cap_dist_00410",
+            "cap_dist_02563",
+            "cap_dist_06843"
+          ]
+        },
+        {
+          "query_id": "q_017",
+          "category": "Exact Codes",
+          "query": "fastembed==0.4.2",
+          "target_capture_id": "cap_gold_017",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 17.848,
+          "top_hit_ids": [
+            "cap_gold_017",
+            "cap_dist_07386",
+            "cap_dist_08098",
+            "cap_dist_00810",
+            "cap_dist_07986"
+          ]
+        },
+        {
+          "query_id": "q_018",
+          "category": "Exact Codes",
+          "query": "kubectl rollout undo deployment/auth-worker-v3",
+          "target_capture_id": "cap_gold_018",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 37.184,
+          "top_hit_ids": [
+            "cap_gold_018",
+            "cap_gold_090",
+            "cap_gold_063",
+            "cap_gold_059",
+            "cap_gold_037"
+          ]
+        },
+        {
+          "query_id": "q_019",
+          "category": "Exact Codes",
+          "query": "pytest -k test_rrf_tiebreak_order",
+          "target_capture_id": "cap_gold_019",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 18.227,
+          "top_hit_ids": [
+            "cap_gold_019",
+            "cap_dist_06418",
+            "cap_dist_07717",
+            "cap_dist_02774",
+            "cap_dist_01709"
+          ]
+        },
+        {
+          "query_id": "q_020",
+          "category": "Exact Codes",
+          "query": "chunks_fts rowid 48291",
+          "target_capture_id": "cap_gold_020",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 29.689,
+          "top_hit_ids": [
+            "cap_gold_020",
+            "cap_gold_065",
+            "cap_gold_006",
+            "cap_gold_094",
+            "cap_dist_02391"
+          ]
+        },
+        {
+          "query_id": "q_021",
+          "category": "Semantic/Synonyms",
+          "query": "db crash during background write",
+          "target_capture_id": "cap_gold_021",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 118.925,
+          "top_hit_ids": [
+            "cap_dist_03487",
+            "cap_dist_04608"
+          ]
+        },
+        {
+          "query_id": "q_022",
+          "category": "Semantic/Synonyms",
+          "query": "disadvantages of local vision models",
+          "target_capture_id": "cap_gold_022",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 33.147,
+          "top_hit_ids": [
+            "cap_gold_079",
+            "cap_gold_044",
+            "cap_gold_053",
+            "cap_gold_054",
+            "cap_gold_045"
+          ]
+        },
+        {
+          "query_id": "q_023",
+          "category": "Semantic/Synonyms",
+          "query": "cotton casual top",
+          "target_capture_id": "cap_gold_023",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 30.113,
+          "top_hit_ids": [
+            "cap_dist_00028",
+            "cap_dist_00588",
+            "cap_dist_00284",
+            "cap_dist_00188",
+            "cap_dist_00348"
+          ]
+        },
+        {
+          "query_id": "q_024",
+          "category": "Semantic/Synonyms",
+          "query": "automobile fuel economy",
+          "target_capture_id": "cap_gold_024",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 30.391,
+          "top_hit_ids": [
+            "cap_gold_024"
+          ]
+        },
+        {
+          "query_id": "q_025",
+          "category": "Semantic/Synonyms",
+          "query": "airline luggage allowance",
+          "target_capture_id": "cap_gold_025",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 21.398,
+          "top_hit_ids": [
+            "cap_gold_025",
+            "cap_gold_042"
+          ]
+        },
+        {
+          "query_id": "q_026",
+          "category": "Semantic/Synonyms",
+          "query": "physician appointment receipt",
+          "target_capture_id": "cap_gold_026",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 22.444,
+          "top_hit_ids": [
+            "cap_gold_026",
+            "cap_dist_00004",
+            "cap_dist_00003",
+            "cap_gold_055",
+            "cap_gold_038"
+          ]
+        },
+        {
+          "query_id": "q_027",
+          "category": "Semantic/Synonyms",
+          "query": "renter lease agreement",
+          "target_capture_id": "cap_gold_027",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 17.923,
+          "top_hit_ids": [
+            "cap_gold_027",
+            "cap_dist_00004",
+            "cap_dist_00003"
+          ]
+        },
+        {
+          "query_id": "q_028",
+          "category": "Semantic/Synonyms",
+          "query": "salary tax deduction",
+          "target_capture_id": "cap_gold_028",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 26.881,
+          "top_hit_ids": [
+            "cap_gold_028",
+            "cap_dist_00240",
+            "cap_dist_00560",
+            "cap_dist_00512",
+            "cap_dist_00448"
+          ]
+        },
+        {
+          "query_id": "q_029",
+          "category": "Semantic/Synonyms",
+          "query": "laptop battery draining rapidly",
+          "target_capture_id": "cap_gold_029",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 23.806,
+          "top_hit_ids": [
+            "cap_gold_029"
+          ]
+        },
+        {
+          "query_id": "q_030",
+          "category": "Semantic/Synonyms",
+          "query": "wireless earbuds charging case",
+          "target_capture_id": "cap_gold_030",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 19.816,
+          "top_hit_ids": [
+            "cap_gold_030",
+            "cap_dist_00006",
+            "cap_gold_082",
+            "cap_dist_08026",
+            "cap_dist_01839"
+          ]
+        },
+        {
+          "query_id": "q_031",
+          "category": "Semantic/Synonyms",
+          "query": "vegetarian dinner recipe",
+          "target_capture_id": "cap_gold_031",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 14.566,
+          "top_hit_ids": [
+            "cap_gold_031"
+          ]
+        },
+        {
+          "query_id": "q_032",
+          "category": "Semantic/Synonyms",
+          "query": "job interview preparation",
+          "target_capture_id": "cap_gold_032",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 32.293,
+          "top_hit_ids": [
+            "cap_gold_032",
+            "cap_dist_01884",
+            "cap_dist_01996"
+          ]
+        },
+        {
+          "query_id": "q_033",
+          "category": "Semantic/Synonyms",
+          "query": "cloud server monthly invoice",
+          "target_capture_id": "cap_gold_033",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 12.486,
+          "top_hit_ids": [
+            "cap_gold_070",
+            "cap_gold_033",
+            "cap_dist_00003",
+            "cap_gold_026",
+            "cap_gold_028"
+          ]
+        },
+        {
+          "query_id": "q_034",
+          "category": "Semantic/Synonyms",
+          "query": "wooden office desk",
+          "target_capture_id": "cap_gold_034",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 25.914,
+          "top_hit_ids": [
+            "cap_gold_034",
+            "cap_gold_049",
+            "cap_gold_079",
+            "cap_dist_01942",
+            "cap_dist_01838"
+          ]
+        },
+        {
+          "query_id": "q_035",
+          "category": "Semantic/Synonyms",
+          "query": "hiking trail weather forecast",
+          "target_capture_id": "cap_gold_035",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 21.609,
+          "top_hit_ids": [
+            "cap_gold_035"
+          ]
+        },
+        {
+          "query_id": "q_036",
+          "category": "Semantic/Synonyms",
+          "query": "keyboard shortcut cheat sheet",
+          "target_capture_id": "cap_gold_036",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 21.962,
+          "top_hit_ids": [
+            "cap_gold_036",
+            "cap_dist_00142",
+            "cap_dist_00334",
+            "cap_dist_00174",
+            "cap_dist_00030"
+          ]
+        },
+        {
+          "query_id": "q_037",
+          "category": "Semantic/Synonyms",
+          "query": "password manager vault backup",
+          "target_capture_id": "cap_gold_037",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 17.104,
+          "top_hit_ids": [
+            "cap_gold_037"
+          ]
+        },
+        {
+          "query_id": "q_038",
+          "category": "Semantic/Synonyms",
+          "query": "smartphone cracked display repair",
+          "target_capture_id": "cap_gold_038",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 24.883,
+          "top_hit_ids": [
+            "cap_gold_038",
+            "cap_gold_055"
+          ]
+        },
+        {
+          "query_id": "q_039",
+          "category": "Semantic/Synonyms",
+          "query": "mortgage interest rate calculator",
+          "target_capture_id": "cap_gold_039",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 16.718,
+          "top_hit_ids": [
+            "cap_gold_039",
+            "cap_gold_027",
+            "cap_gold_093"
+          ]
+        },
+        {
+          "query_id": "q_040",
+          "category": "Semantic/Synonyms",
+          "query": "memory leak profiling tool",
+          "target_capture_id": "cap_gold_040",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 15.855,
+          "top_hit_ids": [
+            "cap_gold_040",
+            "cap_gold_047",
+            "cap_dist_08043",
+            "cap_dist_07451",
+            "cap_dist_02075"
+          ]
+        },
+        {
+          "query_id": "q_041",
+          "category": "Visual",
+          "query": "red deadlock flowchart",
+          "target_capture_id": "cap_gold_041",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 16.613,
+          "top_hit_ids": [
+            "cap_gold_041",
+            "cap_dist_00005",
+            "cap_gold_077",
+            "cap_gold_068",
+            "cap_dist_06624"
+          ]
+        },
+        {
+          "query_id": "q_042",
+          "category": "Visual",
+          "query": "olive bomber jacket on myntra",
+          "target_capture_id": "cap_gold_042",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 33.186,
+          "top_hit_ids": [
+            "cap_gold_042",
+            "cap_gold_023",
+            "cap_dist_00002",
+            "cap_dist_01966",
+            "cap_dist_01766"
+          ]
+        },
+        {
+          "query_id": "q_043",
+          "category": "Visual",
+          "query": "dark terminal stacktrace",
+          "target_capture_id": "cap_gold_043",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 13.14,
+          "top_hit_ids": [
+            "cap_gold_043",
+            "cap_gold_080",
+            "cap_dist_03363",
+            "cap_dist_01651",
+            "cap_dist_02888"
+          ]
+        },
+        {
+          "query_id": "q_044",
+          "category": "Visual",
+          "query": "blue bar chart quarterly revenue",
+          "target_capture_id": "cap_gold_044",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 25.852,
+          "top_hit_ids": [
+            "cap_gold_044",
+            "cap_gold_078",
+            "cap_gold_054",
+            "cap_gold_028",
+            "cap_dist_00336"
+          ]
+        },
+        {
+          "query_id": "q_045",
+          "category": "Visual",
+          "query": "whiteboard microservice architecture arrows",
+          "target_capture_id": "cap_gold_045",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 27.461,
+          "top_hit_ids": [
+            "cap_dist_00398",
+            "cap_dist_00366",
+            "cap_dist_00414",
+            "cap_dist_00558",
+            "cap_dist_00574"
+          ]
+        },
+        {
+          "query_id": "q_046",
+          "category": "Visual",
+          "query": "split screen diff green red",
+          "target_capture_id": "cap_gold_046",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 29.515,
+          "top_hit_ids": [
+            "cap_gold_046",
+            "cap_gold_080",
+            "cap_dist_00046",
+            "cap_dist_00574",
+            "cap_dist_00462"
+          ]
+        },
+        {
+          "query_id": "q_047",
+          "category": "Visual",
+          "query": "pie chart memory allocation breakdown",
+          "target_capture_id": "cap_gold_047",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 25.604,
+          "top_hit_ids": [
+            "cap_gold_047",
+            "cap_gold_040",
+            "cap_dist_07859",
+            "cap_dist_07451",
+            "cap_dist_07931"
+          ]
+        },
+        {
+          "query_id": "q_048",
+          "category": "Visual",
+          "query": "dark mode spotify album cover neon",
+          "target_capture_id": "cap_gold_048",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 25.207,
+          "top_hit_ids": [
+            "cap_gold_048",
+            "cap_dist_00207",
+            "cap_dist_00095",
+            "cap_dist_00175",
+            "cap_dist_00191"
+          ]
+        },
+        {
+          "query_id": "q_049",
+          "category": "Visual",
+          "query": "yellow sticky notes kanban board",
+          "target_capture_id": "cap_gold_049",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 28.194,
+          "top_hit_ids": [
+            "cap_gold_049",
+            "cap_gold_079",
+            "cap_gold_045",
+            "cap_dist_00142",
+            "cap_dist_00286"
+          ]
+        },
+        {
+          "query_id": "q_050",
+          "category": "Visual",
+          "query": "sneakers white sole side profile",
+          "target_capture_id": "cap_gold_050",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 27.006,
+          "top_hit_ids": [
+            "cap_gold_050",
+            "cap_dist_00491",
+            "cap_dist_00507",
+            "cap_dist_00587",
+            "cap_dist_00411"
+          ]
+        },
+        {
+          "query_id": "q_051",
+          "category": "Visual",
+          "query": "heatmap latency distribution percentiles",
+          "target_capture_id": "cap_gold_051",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 31.756,
+          "top_hit_ids": [
+            "cap_gold_051",
+            "cap_dist_07146",
+            "cap_dist_07570",
+            "cap_dist_07546",
+            "cap_dist_08770"
+          ]
+        },
+        {
+          "query_id": "q_052",
+          "category": "Visual",
+          "query": "minimalist login modal centered card",
+          "target_capture_id": "cap_gold_052",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 19.945,
+          "top_hit_ids": [
+            "cap_gold_052",
+            "cap_gold_069",
+            "cap_dist_03604",
+            "cap_dist_09806",
+            "cap_dist_09809"
+          ]
+        },
+        {
+          "query_id": "q_053",
+          "category": "Visual",
+          "query": "spreadsheet conditional formatting red cells",
+          "target_capture_id": "cap_gold_053",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 18.664,
+          "top_hit_ids": [
+            "cap_gold_053"
+          ]
+        },
+        {
+          "query_id": "q_054",
+          "category": "Visual",
+          "query": "gantt timeline bars project roadmap",
+          "target_capture_id": "cap_gold_054",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 34.543,
+          "top_hit_ids": [
+            "cap_gold_054",
+            "cap_distractor_zara_old",
+            "cap_distractor_zara_old_before",
+            "cap_anchor_benchmark_recent",
+            "cap_anchor_alembic_recent"
+          ]
+        },
+        {
+          "query_id": "q_055",
+          "category": "Visual",
+          "query": "wireframe mobile checkout screen",
+          "target_capture_id": "cap_gold_055",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 25.605,
+          "top_hit_ids": [
+            "cap_gold_055",
+            "cap_gold_038",
+            "cap_dist_00765",
+            "cap_dist_07093",
+            "cap_dist_05293"
+          ]
+        },
+        {
+          "query_id": "q_056",
+          "category": "Time/App Filtered",
+          "query": "shirts on myntra in the last 30 min",
+          "target_capture_id": "cap_gold_056",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 19.063,
+          "top_hit_ids": [
+            "cap_gold_056"
+          ]
+        },
+        {
+          "query_id": "q_057",
+          "category": "Time/App Filtered",
+          "query": "python error in vs code yesterday",
+          "target_capture_id": "cap_gold_057",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 27.509,
+          "top_hit_ids": [
+            "cap_gold_057",
+            "cap_gold_019"
+          ]
+        },
+        {
+          "query_id": "q_058",
+          "category": "Time/App Filtered",
+          "query": "before zara zara song",
+          "target_capture_id": "cap_gold_058",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 58.167,
+          "top_hit_ids": [
+            "cap_gold_058",
+            "cap_dist_03342",
+            "cap_dist_05136",
+            "cap_dist_03015",
+            "cap_distractor_zara_old_before"
+          ]
+        },
+        {
+          "query_id": "q_059",
+          "category": "Time/App Filtered",
+          "query": "docker build failed in terminal this morning",
+          "target_capture_id": "cap_gold_059",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 16.517,
+          "top_hit_ids": [
+            "cap_gold_059",
+            "cap_dist_09912",
+            "cap_dist_02264"
+          ]
+        },
+        {
+          "query_id": "q_060",
+          "category": "Time/App Filtered",
+          "query": "pull request review on github last 2 hours",
+          "target_capture_id": "cap_gold_060",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 33.443,
+          "top_hit_ids": [
+            "cap_gold_060"
+          ]
+        },
+        {
+          "query_id": "q_061",
+          "category": "Time/App Filtered",
+          "query": "rust lifetime error on stack overflow yesterday",
+          "target_capture_id": "cap_gold_061",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 28.558,
+          "top_hit_ids": [
+            "cap_gold_061"
+          ]
+        },
+        {
+          "query_id": "q_062",
+          "category": "Time/App Filtered",
+          "query": "running shoes on amazon 2 days ago",
+          "target_capture_id": "cap_gold_062",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 31.063,
+          "top_hit_ids": [
+            "cap_gold_062"
+          ]
+        },
+        {
+          "query_id": "q_063",
+          "category": "Time/App Filtered",
+          "query": "kubernetes pod crash in terminal last night",
+          "target_capture_id": "cap_gold_063",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 30.359,
+          "top_hit_ids": [
+            "cap_gold_063",
+            "cap_gold_090",
+            "cap_gold_018",
+            "cap_gold_016"
+          ]
+        },
+        {
+          "query_id": "q_064",
+          "category": "Time/App Filtered",
+          "query": "react hooks documentation in chrome earlier today",
+          "target_capture_id": "cap_gold_064",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 23.791,
+          "top_hit_ids": [
+            "cap_gold_064",
+            "cap_dist_01503",
+            "cap_dist_07383"
+          ]
+        },
+        {
+          "query_id": "q_065",
+          "category": "Time/App Filtered",
+          "query": "sql migration script in vscode 3 days ago",
+          "target_capture_id": "cap_gold_065",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 39.823,
+          "top_hit_ids": [
+            "cap_gold_065"
+          ]
+        },
+        {
+          "query_id": "q_066",
+          "category": "Time/App Filtered",
+          "query": "denim jeans on flipkart last week",
+          "target_capture_id": "cap_gold_066",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 17.709,
+          "top_hit_ids": [
+            "cap_gold_066"
+          ]
+        },
+        {
+          "query_id": "q_067",
+          "category": "Time/App Filtered",
+          "query": "fastapi middleware in vs code last 4 hours",
+          "target_capture_id": "cap_gold_067",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 24.598,
+          "top_hit_ids": [
+            "cap_gold_067"
+          ]
+        },
+        {
+          "query_id": "q_068",
+          "category": "Time/App Filtered",
+          "query": "async await deadlock on chatgpt today",
+          "target_capture_id": "cap_gold_068",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 23.643,
+          "top_hit_ids": [
+            "cap_gold_068"
+          ]
+        },
+        {
+          "query_id": "q_069",
+          "category": "Time/App Filtered",
+          "query": "system design video on youtube yesterday",
+          "target_capture_id": "cap_gold_069",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 22.539,
+          "top_hit_ids": [
+            "cap_gold_069",
+            "cap_dist_07217",
+            "cap_dist_04590",
+            "cap_dist_07566",
+            "cap_dist_07286"
+          ]
+        },
+        {
+          "query_id": "q_070",
+          "category": "Time/App Filtered",
+          "query": "invoice pdf in explorer 2 days ago",
+          "target_capture_id": "cap_gold_070",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 26.269,
+          "top_hit_ids": [
+            "cap_gold_070",
+            "cap_dist_00064",
+            "cap_dist_00400"
+          ]
+        },
+        {
+          "query_id": "q_071",
+          "category": "Time/App Filtered",
+          "query": "podcast episode on spotify this morning",
+          "target_capture_id": "cap_gold_071",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 23.562,
+          "top_hit_ids": [
+            "cap_gold_071",
+            "cap_dist_02543",
+            "cap_dist_03311",
+            "cap_dist_00543"
+          ]
+        },
+        {
+          "query_id": "q_072",
+          "category": "Time/App Filtered",
+          "query": "pytest fixture error after alembic upgrade",
+          "target_capture_id": "cap_gold_072",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 39.196,
+          "top_hit_ids": [
+            "cap_gold_072"
+          ]
+        },
+        {
+          "query_id": "q_073",
+          "category": "Time/App Filtered",
+          "query": "github issue before terminal benchmark",
+          "target_capture_id": "cap_gold_073",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 112.61,
+          "top_hit_ids": [
+            "cap_gold_073",
+            "cap_dist_02123",
+            "cap_dist_03995",
+            "cap_dist_03918"
+          ]
+        },
+        {
+          "query_id": "q_074",
+          "category": "Time/App Filtered",
+          "query": "tailwind navbar component on claude last 6 hours",
+          "target_capture_id": "cap_gold_074",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 19.977,
+          "top_hit_ids": [
+            "cap_gold_074"
+          ]
+        },
+        {
+          "query_id": "q_075",
+          "category": "Time/App Filtered",
+          "query": "typescript config in vs code this week",
+          "target_capture_id": "cap_gold_075",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 41.211,
+          "top_hit_ids": [
+            "cap_gold_075"
+          ]
+        },
+        {
+          "query_id": "q_076",
+          "category": "Visual",
+          "query": "green shirt on myntra a few days ago",
+          "target_capture_id": "cap_gold_076",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 18.056,
+          "top_hit_ids": [
+            "cap_gold_076",
+            "cap_dist_07233",
+            "cap_dist_06073",
+            "cap_dist_09957",
+            "cap_dist_02421"
+          ]
+        },
+        {
+          "query_id": "q_077",
+          "category": "Visual",
+          "query": "that red flowchart from last week",
+          "target_capture_id": "cap_gold_077",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 27.736,
+          "top_hit_ids": [
+            "cap_gold_077",
+            "cap_dist_03656",
+            "cap_dist_08456",
+            "cap_dist_09792",
+            "cap_dist_05648"
+          ]
+        },
+        {
+          "query_id": "q_078",
+          "category": "Visual",
+          "query": "blue bar chart 6 days ago",
+          "target_capture_id": "cap_gold_078",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 20.627,
+          "top_hit_ids": [
+            "cap_gold_078",
+            "cap_dist_02605",
+            "cap_dist_04997",
+            "cap_dist_07917",
+            "cap_dist_00655"
+          ]
+        },
+        {
+          "query_id": "q_079",
+          "category": "Visual",
+          "query": "yellow kanban board 5 days back",
+          "target_capture_id": "cap_gold_079",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 16.65,
+          "top_hit_ids": [
+            "cap_gold_079",
+            "cap_dist_00046",
+            "cap_dist_00014",
+            "cap_dist_00763",
+            "cap_dist_09882"
+          ]
+        },
+        {
+          "query_id": "q_080",
+          "category": "Visual",
+          "query": "dark mode terminal stacktrace last week",
+          "target_capture_id": "cap_gold_080",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 51.129,
+          "top_hit_ids": [
+            "cap_gold_080",
+            "cap_dist_02888",
+            "cap_dist_02799",
+            "cap_dist_02727",
+            "cap_dist_01651"
+          ]
+        },
+        {
+          "query_id": "q_081",
+          "category": "Time/App Filtered",
+          "query": "my hotel booking 10 days ago",
+          "target_capture_id": "cap_gold_081",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 20.669,
+          "top_hit_ids": [
+            "cap_gold_081"
+          ]
+        },
+        {
+          "query_id": "q_082",
+          "category": "Time/App Filtered",
+          "query": "amazon headphones 5 days back",
+          "target_capture_id": "cap_gold_082",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 43.262,
+          "top_hit_ids": [
+            "cap_gold_082",
+            "cap_dist_09661",
+            "cap_dist_06176",
+            "cap_dist_01347",
+            "cap_dist_04272"
+          ]
+        },
+        {
+          "query_id": "q_083",
+          "category": "Time/App Filtered",
+          "query": "docker error in terminal 4 days ago",
+          "target_capture_id": "cap_gold_083",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 37.324,
+          "top_hit_ids": [
+            "cap_gold_083"
+          ]
+        },
+        {
+          "query_id": "q_084",
+          "category": "Time/App Filtered",
+          "query": "github pull request 8 days ago",
+          "target_capture_id": "cap_gold_084",
+          "rank": 3,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.333333,
+          "latency_ms": 21.099,
+          "top_hit_ids": [
+            "cap_dist_00282",
+            "cap_dist_00346",
+            "cap_gold_084"
+          ]
+        },
+        {
+          "query_id": "q_085",
+          "category": "Time/App Filtered",
+          "query": "python async bug in vs code 6 days ago",
+          "target_capture_id": "cap_gold_085",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 19.203,
+          "top_hit_ids": [
+            "cap_gold_085",
+            "cap_dist_00221",
+            "cap_dist_00381",
+            "cap_dist_02818",
+            "cap_dist_09700"
+          ]
+        },
+        {
+          "query_id": "q_086",
+          "category": "Noisy OCR",
+          "query": "highlander casual shirt price",
+          "target_capture_id": "cap_gold_086",
+          "rank": 4,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.25,
+          "latency_ms": 29.54,
+          "top_hit_ids": [
+            "cap_gold_042",
+            "cap_gold_076",
+            "cap_dist_00001",
+            "cap_gold_086",
+            "cap_dist_00002"
+          ]
+        },
+        {
+          "query_id": "q_087",
+          "category": "Noisy OCR",
+          "query": "sqlite3 OperationalError database is locked",
+          "target_capture_id": "cap_gold_087",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 19.667,
+          "top_hit_ids": [
+            "cap_gold_021",
+            "cap_gold_001",
+            "cap_dist_00230",
+            "cap_dist_00486",
+            "cap_dist_00534"
+          ]
+        },
+        {
+          "query_id": "q_088",
+          "category": "Noisy OCR",
+          "query": "hotel booking confirmation",
+          "target_capture_id": "cap_gold_088",
+          "rank": 4,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.25,
+          "latency_ms": 23.335,
+          "top_hit_ids": [
+            "cap_dist_00003",
+            "cap_dist_00004",
+            "cap_gold_081",
+            "cap_gold_088"
+          ]
+        },
+        {
+          "query_id": "q_089",
+          "category": "Noisy OCR",
+          "query": "barbaad song spotify",
+          "target_capture_id": "cap_gold_089",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 33.25,
+          "top_hit_ids": [
+            "cap_gold_089",
+            "cap_anchor_zara_recent",
+            "cap_dist_00415",
+            "cap_dist_00191",
+            "cap_dist_00095"
+          ]
+        },
+        {
+          "query_id": "q_090",
+          "category": "Noisy OCR",
+          "query": "kubernetes pod crashloopbackoff",
+          "target_capture_id": "cap_gold_090",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 26.352,
+          "top_hit_ids": [
+            "cap_gold_063",
+            "cap_gold_090",
+            "cap_gold_018",
+            "cap_gold_083"
+          ]
+        },
+        {
+          "query_id": "q_091",
+          "category": "Noisy OCR",
+          "query": "python virtual environment activate",
+          "target_capture_id": "cap_gold_091",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 29.53,
+          "top_hit_ids": [
+            "cap_dist_00715",
+            "cap_dist_02659",
+            "cap_dist_06155",
+            "cap_dist_08835",
+            "cap_dist_02595"
+          ]
+        },
+        {
+          "query_id": "q_092",
+          "category": "Noisy OCR",
+          "query": "postgresql connection refused port 5432",
+          "target_capture_id": "cap_gold_092",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 33.632,
+          "top_hit_ids": [
+            "cap_gold_092",
+            "cap_gold_008",
+            "cap_dist_00599",
+            "cap_dist_00583",
+            "cap_dist_00311"
+          ]
+        },
+        {
+          "query_id": "q_093",
+          "category": "Noisy OCR",
+          "query": "monthly electricity bill payment receipt",
+          "target_capture_id": "cap_gold_093",
+          "rank": 3,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.333333,
+          "latency_ms": 38.545,
+          "top_hit_ids": [
+            "cap_gold_033",
+            "cap_dist_00004",
+            "cap_gold_093",
+            "cap_gold_039",
+            "cap_gold_070"
+          ]
+        },
+        {
+          "query_id": "q_094",
+          "category": "Noisy OCR",
+          "query": "webpack bundle size analyzer report",
+          "target_capture_id": "cap_gold_094",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 31.02,
+          "top_hit_ids": [
+            "cap_gold_094",
+            "cap_gold_075",
+            "cap_gold_009",
+            "cap_dist_07915",
+            "cap_dist_01451"
+          ]
+        },
+        {
+          "query_id": "q_095",
+          "category": "Noisy OCR",
+          "query": "machine learning gradient descent loss",
+          "target_capture_id": "cap_gold_095",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 27.815,
+          "top_hit_ids": [
+            "cap_gold_095"
+          ]
+        },
+        {
+          "query_id": "q_096",
+          "category": "Noisy OCR",
+          "query": "docker compose volume mount permission",
+          "target_capture_id": "cap_gold_096",
+          "rank": 3,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.333333,
+          "latency_ms": 28.08,
+          "top_hit_ids": [
+            "cap_gold_083",
+            "cap_dist_00007",
+            "cap_gold_096",
+            "cap_gold_059"
+          ]
+        },
+        {
+          "query_id": "q_097",
+          "category": "Noisy OCR",
+          "query": "gitlab runner pipeline build failed",
+          "target_capture_id": "cap_gold_097",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 35.447,
+          "top_hit_ids": [
+            "cap_gold_097"
+          ]
+        },
+        {
+          "query_id": "q_098",
+          "category": "Noisy OCR",
+          "query": "angular router navigation sidebar menu",
+          "target_capture_id": "cap_gold_098",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 34.126,
+          "top_hit_ids": [
+            "cap_gold_098",
+            "cap_gold_074"
+          ]
+        },
+        {
+          "query_id": "q_099",
+          "category": "Noisy OCR",
+          "query": "flight boarding pass terminal gate",
+          "target_capture_id": "cap_gold_099",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 15.599,
+          "top_hit_ids": [
+            "cap_gold_099",
+            "cap_dist_01781",
+            "cap_dist_06661",
+            "cap_gold_043",
+            "cap_dist_01965"
+          ]
+        },
+        {
+          "query_id": "q_100",
+          "category": "Noisy OCR",
+          "query": "quarterly sprint velocity burndown chart",
+          "target_capture_id": "cap_gold_100",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 14.371,
+          "top_hit_ids": [
+            "cap_gold_100",
+            "cap_dist_02449",
+            "cap_dist_09321",
+            "cap_dist_01489",
+            "cap_dist_02273"
+          ]
+        }
+      ]
+    },
+    "hybrid": {
+      "mode": "hybrid",
+      "overall": {
+        "count": 100,
+        "recall_at_5": 0.91,
+        "mrr": 0.8501,
+        "p50_latency_ms": 32.12,
+        "p95_latency_ms": 72.15,
+        "mean_latency_ms": 37.14
+      },
+      "by_category": {
+        "Exact Codes": {
+          "count": 20,
+          "recall_at_5": 0.95,
+          "mrr": 0.925,
+          "p50_latency_ms": 27.4,
+          "p95_latency_ms": 57.96,
+          "mean_latency_ms": 33.76
+        },
+        "Semantic/Synonyms": {
+          "count": 20,
+          "recall_at_5": 0.8,
+          "mrr": 0.67,
+          "p50_latency_ms": 20.84,
+          "p95_latency_ms": 63.23,
+          "mean_latency_ms": 33.26
+        },
+        "Visual": {
+          "count": 20,
+          "recall_at_5": 0.95,
+          "mrr": 0.95,
+          "p50_latency_ms": 34.43,
+          "p95_latency_ms": 76.42,
+          "mean_latency_ms": 39.57
+        },
+        "Time/App Filtered": {
+          "count": 25,
+          "recall_at_5": 1.0,
+          "mrr": 0.9733,
+          "p50_latency_ms": 33.27,
+          "p95_latency_ms": 71.6,
+          "mean_latency_ms": 39.07
+        },
+        "Noisy OCR": {
+          "count": 15,
+          "recall_at_5": 0.8,
+          "mrr": 0.6519,
+          "p50_latency_ms": 33.1,
+          "p95_latency_ms": 69.71,
+          "mean_latency_ms": 40.39
+        }
+      },
+      "queries": [
+        {
+          "query_id": "q_001",
+          "category": "Exact Codes",
+          "query": "sqlite3.OperationalError database is locked",
+          "target_capture_id": "cap_gold_001",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 53.931,
+          "top_hit_ids": [
+            "cap_gold_021",
+            "cap_gold_001",
+            "cap_dist_00454",
+            "cap_dist_00182",
+            "cap_dist_00198"
+          ]
+        },
+        {
+          "query_id": "q_002",
+          "category": "Exact Codes",
+          "query": "WinError 4551",
+          "target_capture_id": "cap_gold_002",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 23.2,
+          "top_hit_ids": [
+            "cap_dist_00455",
+            "cap_dist_00327",
+            "cap_dist_00407",
+            "cap_dist_00439",
+            "cap_dist_00471"
+          ]
+        },
+        {
+          "query_id": "q_003",
+          "category": "Exact Codes",
+          "query": "0x80070005 access denied",
+          "target_capture_id": "cap_gold_003",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 34.879,
+          "top_hit_ids": [
+            "cap_gold_003",
+            "cap_dist_00408",
+            "cap_dist_00328",
+            "cap_dist_00488",
+            "cap_dist_00600"
+          ]
+        },
+        {
+          "query_id": "q_004",
+          "category": "Exact Codes",
+          "query": "git checkout -b fix/fts5-porter",
+          "target_capture_id": "cap_gold_004",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 54.949,
+          "top_hit_ids": [
+            "cap_gold_004",
+            "cap_dist_00025",
+            "cap_dist_00265",
+            "cap_dist_00345",
+            "cap_dist_00585"
+          ]
+        },
+        {
+          "query_id": "q_005",
+          "category": "Exact Codes",
+          "query": "PR #418",
+          "target_capture_id": "cap_gold_005",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 20.318,
+          "top_hit_ids": [
+            "cap_gold_005",
+            "cap_dist_00298",
+            "cap_dist_00186",
+            "cap_dist_00410",
+            "cap_dist_00266"
+          ]
+        },
+        {
+          "query_id": "q_006",
+          "category": "Exact Codes",
+          "query": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+          "target_capture_id": "cap_gold_006",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 19.854,
+          "top_hit_ids": [
+            "cap_gold_006",
+            "cap_gold_020",
+            "cap_gold_001",
+            "cap_gold_011",
+            "cap_gold_017"
+          ]
+        },
+        {
+          "query_id": "q_007",
+          "category": "Exact Codes",
+          "query": "uvicorn --port 8765",
+          "target_capture_id": "cap_gold_007",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 19.81,
+          "top_hit_ids": [
+            "cap_gold_007",
+            "cap_dist_00167",
+            "cap_dist_00087",
+            "cap_dist_00327",
+            "cap_dist_00279"
+          ]
+        },
+        {
+          "query_id": "q_008",
+          "category": "Exact Codes",
+          "query": "ERR_CONNECTION_REFUSED localhost:9473",
+          "target_capture_id": "cap_gold_008",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 17.542,
+          "top_hit_ids": [
+            "cap_gold_008",
+            "cap_gold_003",
+            "cap_dist_00167",
+            "cap_dist_00071",
+            "cap_dist_00279"
+          ]
+        },
+        {
+          "query_id": "q_009",
+          "category": "Exact Codes",
+          "query": "--max-old-space-size=8192",
+          "target_capture_id": "cap_gold_009",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 30.929,
+          "top_hit_ids": [
+            "cap_gold_009",
+            "cap_dist_02077",
+            "cap_dist_08240",
+            "cap_dist_08606",
+            "cap_dist_08143"
+          ]
+        },
+        {
+          "query_id": "q_010",
+          "category": "Exact Codes",
+          "query": "HTTP 422 Unprocessable Entity",
+          "target_capture_id": "cap_gold_010",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 40.942,
+          "top_hit_ids": [
+            "cap_gold_010",
+            "cap_dist_00450",
+            "cap_dist_00066",
+            "cap_dist_00178",
+            "cap_dist_00434"
+          ]
+        },
+        {
+          "query_id": "q_011",
+          "category": "Exact Codes",
+          "query": "commit 9e4c81b",
+          "target_capture_id": "cap_gold_011",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 35.546,
+          "top_hit_ids": [
+            "cap_gold_011",
+            "cap_gold_005",
+            "cap_gold_084",
+            "cap_gold_063",
+            "cap_dist_08698"
+          ]
+        },
+        {
+          "query_id": "q_012",
+          "category": "Exact Codes",
+          "query": "GHOSTTRACE_VLM_TIMEOUT_MS",
+          "target_capture_id": "cap_gold_012",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 21.784,
+          "top_hit_ids": [
+            "cap_gold_012",
+            "cap_gold_043",
+            "cap_dist_07509",
+            "cap_dist_03285",
+            "cap_dist_07189"
+          ]
+        },
+        {
+          "query_id": "q_013",
+          "category": "Exact Codes",
+          "query": "ORA-12154 TNS could not resolve",
+          "target_capture_id": "cap_gold_013",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 23.872,
+          "top_hit_ids": [
+            "cap_gold_013",
+            "cap_dist_00322",
+            "cap_dist_00402",
+            "cap_dist_00162",
+            "cap_dist_00194"
+          ]
+        },
+        {
+          "query_id": "q_014",
+          "category": "Exact Codes",
+          "query": "ECONNRESET 10.0.42.19:6379",
+          "target_capture_id": "cap_gold_014",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 45.116,
+          "top_hit_ids": [
+            "cap_gold_014",
+            "cap_dist_07163",
+            "cap_dist_01391",
+            "cap_dist_09513",
+            "cap_dist_07117"
+          ]
+        },
+        {
+          "query_id": "q_015",
+          "category": "Exact Codes",
+          "query": "CVE-2024-3094",
+          "target_capture_id": "cap_gold_015",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 19.341,
+          "top_hit_ids": [
+            "cap_gold_015",
+            "cap_dist_00003",
+            "cap_gold_093",
+            "cap_gold_070",
+            "cap_gold_086"
+          ]
+        },
+        {
+          "query_id": "q_016",
+          "category": "Exact Codes",
+          "query": "SIGSEGV core dumped 139",
+          "target_capture_id": "cap_gold_016",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 18.888,
+          "top_hit_ids": [
+            "cap_gold_016",
+            "cap_dist_04043",
+            "cap_dist_00410",
+            "cap_dist_02563",
+            "cap_dist_06843"
+          ]
+        },
+        {
+          "query_id": "q_017",
+          "category": "Exact Codes",
+          "query": "fastembed==0.4.2",
+          "target_capture_id": "cap_gold_017",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 57.355,
+          "top_hit_ids": [
+            "cap_gold_017",
+            "cap_dist_07386",
+            "cap_dist_08098",
+            "cap_dist_00810",
+            "cap_dist_07986"
+          ]
+        },
+        {
+          "query_id": "q_018",
+          "category": "Exact Codes",
+          "query": "kubectl rollout undo deployment/auth-worker-v3",
+          "target_capture_id": "cap_gold_018",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 52.603,
+          "top_hit_ids": [
+            "cap_gold_018",
+            "cap_gold_090",
+            "cap_gold_063",
+            "cap_gold_059",
+            "cap_gold_037"
+          ]
+        },
+        {
+          "query_id": "q_019",
+          "category": "Exact Codes",
+          "query": "pytest -k test_rrf_tiebreak_order",
+          "target_capture_id": "cap_gold_019",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 69.52,
+          "top_hit_ids": [
+            "cap_gold_019",
+            "cap_dist_06418",
+            "cap_dist_07717",
+            "cap_dist_02774",
+            "cap_dist_01709"
+          ]
+        },
+        {
+          "query_id": "q_020",
+          "category": "Exact Codes",
+          "query": "chunks_fts rowid 48291",
+          "target_capture_id": "cap_gold_020",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 14.8,
+          "top_hit_ids": [
+            "cap_gold_020",
+            "cap_gold_065",
+            "cap_gold_006",
+            "cap_gold_094",
+            "cap_dist_02391"
+          ]
+        },
+        {
+          "query_id": "q_021",
+          "category": "Semantic/Synonyms",
+          "query": "db crash during background write",
+          "target_capture_id": "cap_gold_021",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 193.435,
+          "top_hit_ids": [
+            "cap_dist_04608",
+            "cap_dist_02954",
+            "cap_dist_04287"
+          ]
+        },
+        {
+          "query_id": "q_022",
+          "category": "Semantic/Synonyms",
+          "query": "disadvantages of local vision models",
+          "target_capture_id": "cap_gold_022",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 32.845,
+          "top_hit_ids": [
+            "cap_gold_079",
+            "cap_gold_044",
+            "cap_gold_053",
+            "cap_gold_054",
+            "cap_gold_045"
+          ]
+        },
+        {
+          "query_id": "q_023",
+          "category": "Semantic/Synonyms",
+          "query": "cotton casual top",
+          "target_capture_id": "cap_gold_023",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 31.154,
+          "top_hit_ids": [
+            "cap_dist_00348",
+            "cap_dist_00028",
+            "cap_dist_00188",
+            "cap_dist_00428",
+            "cap_dist_00524"
+          ]
+        },
+        {
+          "query_id": "q_024",
+          "category": "Semantic/Synonyms",
+          "query": "automobile fuel economy",
+          "target_capture_id": "cap_gold_024",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 10.527,
+          "top_hit_ids": [
+            "cap_gold_024"
+          ]
+        },
+        {
+          "query_id": "q_025",
+          "category": "Semantic/Synonyms",
+          "query": "airline luggage allowance",
+          "target_capture_id": "cap_gold_025",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 33.981,
+          "top_hit_ids": [
+            "cap_gold_025",
+            "cap_gold_042",
+            "cap_dist_05128",
+            "cap_dist_04897",
+            "cap_dist_08072"
+          ]
+        },
+        {
+          "query_id": "q_026",
+          "category": "Semantic/Synonyms",
+          "query": "physician appointment receipt",
+          "target_capture_id": "cap_gold_026",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 21.047,
+          "top_hit_ids": [
+            "cap_dist_00004",
+            "cap_gold_026",
+            "cap_dist_00003",
+            "cap_gold_055",
+            "cap_gold_038"
+          ]
+        },
+        {
+          "query_id": "q_027",
+          "category": "Semantic/Synonyms",
+          "query": "renter lease agreement",
+          "target_capture_id": "cap_gold_027",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 10.739,
+          "top_hit_ids": [
+            "cap_gold_027",
+            "cap_dist_00004",
+            "cap_dist_00003"
+          ]
+        },
+        {
+          "query_id": "q_028",
+          "category": "Semantic/Synonyms",
+          "query": "salary tax deduction",
+          "target_capture_id": "cap_gold_028",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 14.569,
+          "top_hit_ids": [
+            "cap_dist_00448",
+            "cap_dist_00512",
+            "cap_dist_00240",
+            "cap_dist_00464",
+            "cap_dist_00560"
+          ]
+        },
+        {
+          "query_id": "q_029",
+          "category": "Semantic/Synonyms",
+          "query": "laptop battery draining rapidly",
+          "target_capture_id": "cap_gold_029",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 36.779,
+          "top_hit_ids": [
+            "cap_gold_029",
+            "cap_gold_022",
+            "cap_gold_085",
+            "cap_gold_011",
+            "cap_gold_082"
+          ]
+        },
+        {
+          "query_id": "q_030",
+          "category": "Semantic/Synonyms",
+          "query": "wireless earbuds charging case",
+          "target_capture_id": "cap_gold_030",
+          "rank": 5,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.2,
+          "latency_ms": 48.445,
+          "top_hit_ids": [
+            "cap_dist_00006",
+            "cap_gold_082",
+            "cap_dist_08026",
+            "cap_dist_04522",
+            "cap_gold_030"
+          ]
+        },
+        {
+          "query_id": "q_031",
+          "category": "Semantic/Synonyms",
+          "query": "vegetarian dinner recipe",
+          "target_capture_id": "cap_gold_031",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 16.045,
+          "top_hit_ids": [
+            "cap_gold_031"
+          ]
+        },
+        {
+          "query_id": "q_032",
+          "category": "Semantic/Synonyms",
+          "query": "job interview preparation",
+          "target_capture_id": "cap_gold_032",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 15.605,
+          "top_hit_ids": [
+            "cap_gold_032",
+            "cap_dist_01884",
+            "cap_dist_01996",
+            "cap_dist_00029",
+            "cap_dist_00349"
+          ]
+        },
+        {
+          "query_id": "q_033",
+          "category": "Semantic/Synonyms",
+          "query": "cloud server monthly invoice",
+          "target_capture_id": "cap_gold_033",
+          "rank": 5,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.2,
+          "latency_ms": 24.138,
+          "top_hit_ids": [
+            "cap_gold_070",
+            "cap_dist_00003",
+            "cap_gold_026",
+            "cap_gold_039",
+            "cap_gold_033"
+          ]
+        },
+        {
+          "query_id": "q_034",
+          "category": "Semantic/Synonyms",
+          "query": "wooden office desk",
+          "target_capture_id": "cap_gold_034",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 41.671,
+          "top_hit_ids": [
+            "cap_gold_034",
+            "cap_gold_049",
+            "cap_gold_079",
+            "cap_dist_01942",
+            "cap_dist_01838"
+          ]
+        },
+        {
+          "query_id": "q_035",
+          "category": "Semantic/Synonyms",
+          "query": "hiking trail weather forecast",
+          "target_capture_id": "cap_gold_035",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 10.686,
+          "top_hit_ids": [
+            "cap_gold_035"
+          ]
+        },
+        {
+          "query_id": "q_036",
+          "category": "Semantic/Synonyms",
+          "query": "keyboard shortcut cheat sheet",
+          "target_capture_id": "cap_gold_036",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 14.192,
+          "top_hit_ids": [
+            "cap_gold_036",
+            "cap_dist_00142",
+            "cap_dist_00334",
+            "cap_dist_00174",
+            "cap_dist_00030"
+          ]
+        },
+        {
+          "query_id": "q_037",
+          "category": "Semantic/Synonyms",
+          "query": "password manager vault backup",
+          "target_capture_id": "cap_gold_037",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 20.63,
+          "top_hit_ids": [
+            "cap_gold_037",
+            "cap_dist_00025",
+            "cap_dist_00089",
+            "cap_dist_00313",
+            "cap_dist_00281"
+          ]
+        },
+        {
+          "query_id": "q_038",
+          "category": "Semantic/Synonyms",
+          "query": "smartphone cracked display repair",
+          "target_capture_id": "cap_gold_038",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 56.374,
+          "top_hit_ids": [
+            "cap_gold_055",
+            "cap_gold_038",
+            "cap_dist_00007",
+            "cap_gold_082",
+            "cap_gold_065"
+          ]
+        },
+        {
+          "query_id": "q_039",
+          "category": "Semantic/Synonyms",
+          "query": "mortgage interest rate calculator",
+          "target_capture_id": "cap_gold_039",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 17.038,
+          "top_hit_ids": [
+            "cap_gold_039",
+            "cap_gold_027",
+            "cap_gold_093",
+            "cap_gold_029"
+          ]
+        },
+        {
+          "query_id": "q_040",
+          "category": "Semantic/Synonyms",
+          "query": "memory leak profiling tool",
+          "target_capture_id": "cap_gold_040",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 15.309,
+          "top_hit_ids": [
+            "cap_gold_040",
+            "cap_gold_047",
+            "cap_dist_08043",
+            "cap_dist_07451",
+            "cap_dist_02075"
+          ]
+        },
+        {
+          "query_id": "q_041",
+          "category": "Visual",
+          "query": "red deadlock flowchart",
+          "target_capture_id": "cap_gold_041",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 32.378,
+          "top_hit_ids": [
+            "cap_gold_041",
+            "cap_dist_00005",
+            "cap_gold_077",
+            "cap_gold_068",
+            "cap_dist_07584"
+          ]
+        },
+        {
+          "query_id": "q_042",
+          "category": "Visual",
+          "query": "olive bomber jacket on myntra",
+          "target_capture_id": "cap_gold_042",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 17.659,
+          "top_hit_ids": [
+            "cap_gold_042",
+            "cap_dist_00002",
+            "cap_gold_023",
+            "cap_dist_01966",
+            "cap_dist_01766"
+          ]
+        },
+        {
+          "query_id": "q_043",
+          "category": "Visual",
+          "query": "dark terminal stacktrace",
+          "target_capture_id": "cap_gold_043",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 56.771,
+          "top_hit_ids": [
+            "cap_gold_043",
+            "cap_gold_080",
+            "cap_dist_03363",
+            "cap_dist_01651",
+            "cap_dist_02888"
+          ]
+        },
+        {
+          "query_id": "q_044",
+          "category": "Visual",
+          "query": "blue bar chart quarterly revenue",
+          "target_capture_id": "cap_gold_044",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 40.166,
+          "top_hit_ids": [
+            "cap_gold_044",
+            "cap_gold_078",
+            "cap_gold_028",
+            "cap_dist_00224",
+            "cap_dist_00464"
+          ]
+        },
+        {
+          "query_id": "q_045",
+          "category": "Visual",
+          "query": "whiteboard microservice architecture arrows",
+          "target_capture_id": "cap_gold_045",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 30.502,
+          "top_hit_ids": [
+            "cap_dist_00558",
+            "cap_dist_00398",
+            "cap_dist_00574",
+            "cap_dist_00494",
+            "cap_dist_00462"
+          ]
+        },
+        {
+          "query_id": "q_046",
+          "category": "Visual",
+          "query": "split screen diff green red",
+          "target_capture_id": "cap_gold_046",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 39.87,
+          "top_hit_ids": [
+            "cap_gold_046",
+            "cap_gold_080",
+            "cap_dist_00046",
+            "cap_dist_00574",
+            "cap_dist_00462"
+          ]
+        },
+        {
+          "query_id": "q_047",
+          "category": "Visual",
+          "query": "pie chart memory allocation breakdown",
+          "target_capture_id": "cap_gold_047",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 19.094,
+          "top_hit_ids": [
+            "cap_gold_047",
+            "cap_gold_040",
+            "cap_dist_07859",
+            "cap_dist_07451",
+            "cap_dist_07931"
+          ]
+        },
+        {
+          "query_id": "q_048",
+          "category": "Visual",
+          "query": "dark mode spotify album cover neon",
+          "target_capture_id": "cap_gold_048",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 76.251,
+          "top_hit_ids": [
+            "cap_gold_048",
+            "cap_dist_00175",
+            "cap_dist_00111",
+            "cap_dist_00559",
+            "cap_dist_00335"
+          ]
+        },
+        {
+          "query_id": "q_049",
+          "category": "Visual",
+          "query": "yellow sticky notes kanban board",
+          "target_capture_id": "cap_gold_049",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 25.568,
+          "top_hit_ids": [
+            "cap_gold_049",
+            "cap_gold_079",
+            "cap_gold_045",
+            "cap_dist_00142",
+            "cap_dist_00286"
+          ]
+        },
+        {
+          "query_id": "q_050",
+          "category": "Visual",
+          "query": "sneakers white sole side profile",
+          "target_capture_id": "cap_gold_050",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 18.874,
+          "top_hit_ids": [
+            "cap_gold_050",
+            "cap_dist_00491",
+            "cap_dist_00507",
+            "cap_dist_00587",
+            "cap_dist_00411"
+          ]
+        },
+        {
+          "query_id": "q_051",
+          "category": "Visual",
+          "query": "heatmap latency distribution percentiles",
+          "target_capture_id": "cap_gold_051",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 68.116,
+          "top_hit_ids": [
+            "cap_gold_051",
+            "cap_dist_07146",
+            "cap_dist_07570",
+            "cap_dist_07546",
+            "cap_dist_08770"
+          ]
+        },
+        {
+          "query_id": "q_052",
+          "category": "Visual",
+          "query": "minimalist login modal centered card",
+          "target_capture_id": "cap_gold_052",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 34.383,
+          "top_hit_ids": [
+            "cap_gold_052",
+            "cap_gold_069",
+            "cap_dist_03604",
+            "cap_dist_09806",
+            "cap_dist_09809"
+          ]
+        },
+        {
+          "query_id": "q_053",
+          "category": "Visual",
+          "query": "spreadsheet conditional formatting red cells",
+          "target_capture_id": "cap_gold_053",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 29.097,
+          "top_hit_ids": [
+            "cap_gold_053",
+            "cap_gold_029",
+            "cap_gold_037",
+            "cap_dist_00448",
+            "cap_dist_00224"
+          ]
+        },
+        {
+          "query_id": "q_054",
+          "category": "Visual",
+          "query": "gantt timeline bars project roadmap",
+          "target_capture_id": "cap_gold_054",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 36.928,
+          "top_hit_ids": [
+            "cap_gold_054",
+            "cap_gold_078",
+            "cap_distractor_zara_old",
+            "cap_distractor_zara_old_before",
+            "cap_anchor_benchmark_recent"
+          ]
+        },
+        {
+          "query_id": "q_055",
+          "category": "Visual",
+          "query": "wireframe mobile checkout screen",
+          "target_capture_id": "cap_gold_055",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 21.522,
+          "top_hit_ids": [
+            "cap_gold_055",
+            "cap_gold_038",
+            "cap_dist_00765",
+            "cap_dist_07093",
+            "cap_dist_05293"
+          ]
+        },
+        {
+          "query_id": "q_056",
+          "category": "Time/App Filtered",
+          "query": "shirts on myntra in the last 30 min",
+          "target_capture_id": "cap_gold_056",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 28.705,
+          "top_hit_ids": [
+            "cap_gold_056"
+          ]
+        },
+        {
+          "query_id": "q_057",
+          "category": "Time/App Filtered",
+          "query": "python error in vs code yesterday",
+          "target_capture_id": "cap_gold_057",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 48.978,
+          "top_hit_ids": [
+            "cap_gold_057",
+            "cap_gold_019",
+            "cap_dist_00453",
+            "cap_gold_017",
+            "cap_dist_00024"
+          ]
+        },
+        {
+          "query_id": "q_058",
+          "category": "Time/App Filtered",
+          "query": "before zara zara song",
+          "target_capture_id": "cap_gold_058",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 41.937,
+          "top_hit_ids": [
+            "cap_gold_058",
+            "cap_dist_03342",
+            "cap_dist_05136",
+            "cap_dist_03015",
+            "cap_distractor_zara_old_before"
+          ]
+        },
+        {
+          "query_id": "q_059",
+          "category": "Time/App Filtered",
+          "query": "docker build failed in terminal this morning",
+          "target_capture_id": "cap_gold_059",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 61.636,
+          "top_hit_ids": [
+            "cap_gold_059",
+            "cap_dist_02264",
+            "cap_dist_09912",
+            "cap_gold_002"
+          ]
+        },
+        {
+          "query_id": "q_060",
+          "category": "Time/App Filtered",
+          "query": "pull request review on github last 2 hours",
+          "target_capture_id": "cap_gold_060",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 23.249,
+          "top_hit_ids": [
+            "cap_gold_060"
+          ]
+        },
+        {
+          "query_id": "q_061",
+          "category": "Time/App Filtered",
+          "query": "rust lifetime error on stack overflow yesterday",
+          "target_capture_id": "cap_gold_061",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 37.803,
+          "top_hit_ids": [
+            "cap_gold_061",
+            "cap_dist_00018",
+            "cap_dist_00530",
+            "cap_gold_013"
+          ]
+        },
+        {
+          "query_id": "q_062",
+          "category": "Time/App Filtered",
+          "query": "running shoes on amazon 2 days ago",
+          "target_capture_id": "cap_gold_062",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 48.548,
+          "top_hit_ids": [
+            "cap_gold_062"
+          ]
+        },
+        {
+          "query_id": "q_063",
+          "category": "Time/App Filtered",
+          "query": "kubernetes pod crash in terminal last night",
+          "target_capture_id": "cap_gold_063",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 13.868,
+          "top_hit_ids": [
+            "cap_gold_063",
+            "cap_gold_090",
+            "cap_gold_016",
+            "cap_gold_018"
+          ]
+        },
+        {
+          "query_id": "q_064",
+          "category": "Time/App Filtered",
+          "query": "react hooks documentation in chrome earlier today",
+          "target_capture_id": "cap_gold_064",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 38.809,
+          "top_hit_ids": [
+            "cap_gold_064",
+            "cap_gold_074",
+            "cap_dist_01990",
+            "cap_dist_01503",
+            "cap_dist_07383"
+          ]
+        },
+        {
+          "query_id": "q_065",
+          "category": "Time/App Filtered",
+          "query": "sql migration script in vscode 3 days ago",
+          "target_capture_id": "cap_gold_065",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 41.233,
+          "top_hit_ids": [
+            "cap_gold_065"
+          ]
+        },
+        {
+          "query_id": "q_066",
+          "category": "Time/App Filtered",
+          "query": "denim jeans on flipkart last week",
+          "target_capture_id": "cap_gold_066",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 25.997,
+          "top_hit_ids": [
+            "cap_gold_066"
+          ]
+        },
+        {
+          "query_id": "q_067",
+          "category": "Time/App Filtered",
+          "query": "fastapi middleware in vs code last 4 hours",
+          "target_capture_id": "cap_gold_067",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 33.273,
+          "top_hit_ids": [
+            "cap_gold_067"
+          ]
+        },
+        {
+          "query_id": "q_068",
+          "category": "Time/App Filtered",
+          "query": "async await deadlock on chatgpt today",
+          "target_capture_id": "cap_gold_068",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 42.927,
+          "top_hit_ids": [
+            "cap_gold_068"
+          ]
+        },
+        {
+          "query_id": "q_069",
+          "category": "Time/App Filtered",
+          "query": "system design video on youtube yesterday",
+          "target_capture_id": "cap_gold_069",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 40.653,
+          "top_hit_ids": [
+            "cap_gold_069",
+            "cap_dist_07217",
+            "cap_dist_09079",
+            "cap_dist_04590",
+            "cap_dist_07406"
+          ]
+        },
+        {
+          "query_id": "q_070",
+          "category": "Time/App Filtered",
+          "query": "invoice pdf in explorer 2 days ago",
+          "target_capture_id": "cap_gold_070",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 21.101,
+          "top_hit_ids": [
+            "cap_gold_070",
+            "cap_dist_00064",
+            "cap_dist_00400",
+            "cap_dist_03375",
+            "cap_dist_08063"
+          ]
+        },
+        {
+          "query_id": "q_071",
+          "category": "Time/App Filtered",
+          "query": "podcast episode on spotify this morning",
+          "target_capture_id": "cap_gold_071",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 13.804,
+          "top_hit_ids": [
+            "cap_gold_071",
+            "cap_dist_02543",
+            "cap_dist_03311",
+            "cap_dist_00543"
+          ]
+        },
+        {
+          "query_id": "q_072",
+          "category": "Time/App Filtered",
+          "query": "pytest fixture error after alembic upgrade",
+          "target_capture_id": "cap_gold_072",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 70.123,
+          "top_hit_ids": [
+            "cap_gold_072"
+          ]
+        },
+        {
+          "query_id": "q_073",
+          "category": "Time/App Filtered",
+          "query": "github issue before terminal benchmark",
+          "target_capture_id": "cap_gold_073",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 145.55,
+          "top_hit_ids": [
+            "cap_gold_073",
+            "cap_dist_06583"
+          ]
+        },
+        {
+          "query_id": "q_074",
+          "category": "Time/App Filtered",
+          "query": "tailwind navbar component on claude last 6 hours",
+          "target_capture_id": "cap_gold_074",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 17.897,
+          "top_hit_ids": [
+            "cap_gold_074"
+          ]
+        },
+        {
+          "query_id": "q_075",
+          "category": "Time/App Filtered",
+          "query": "typescript config in vs code this week",
+          "target_capture_id": "cap_gold_075",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 19.636,
+          "top_hit_ids": [
+            "cap_gold_075",
+            "cap_gold_012"
+          ]
+        },
+        {
+          "query_id": "q_076",
+          "category": "Visual",
+          "query": "green shirt on myntra a few days ago",
+          "target_capture_id": "cap_gold_076",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 43.921,
+          "top_hit_ids": [
+            "cap_gold_076",
+            "cap_dist_02421",
+            "cap_dist_07233",
+            "cap_dist_00084",
+            "cap_dist_06073"
+          ]
+        },
+        {
+          "query_id": "q_077",
+          "category": "Visual",
+          "query": "that red flowchart from last week",
+          "target_capture_id": "cap_gold_077",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 34.486,
+          "top_hit_ids": [
+            "cap_gold_077",
+            "cap_dist_03656",
+            "cap_dist_01320",
+            "cap_dist_08456",
+            "cap_dist_04477"
+          ]
+        },
+        {
+          "query_id": "q_078",
+          "category": "Visual",
+          "query": "blue bar chart 6 days ago",
+          "target_capture_id": "cap_gold_078",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 52.592,
+          "top_hit_ids": [
+            "cap_gold_078",
+            "cap_dist_02605",
+            "cap_dist_01447",
+            "cap_dist_03168",
+            "cap_dist_00515"
+          ]
+        },
+        {
+          "query_id": "q_079",
+          "category": "Visual",
+          "query": "yellow kanban board 5 days back",
+          "target_capture_id": "cap_gold_079",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 33.416,
+          "top_hit_ids": [
+            "cap_gold_079",
+            "cap_dist_00046",
+            "cap_dist_00014",
+            "cap_dist_00763",
+            "cap_dist_09882"
+          ]
+        },
+        {
+          "query_id": "q_080",
+          "category": "Visual",
+          "query": "dark mode terminal stacktrace last week",
+          "target_capture_id": "cap_gold_080",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 79.721,
+          "top_hit_ids": [
+            "cap_gold_080",
+            "cap_dist_02888",
+            "cap_dist_02799",
+            "cap_dist_02727",
+            "cap_dist_01651"
+          ]
+        },
+        {
+          "query_id": "q_081",
+          "category": "Time/App Filtered",
+          "query": "my hotel booking 10 days ago",
+          "target_capture_id": "cap_gold_081",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 16.239,
+          "top_hit_ids": [
+            "cap_gold_081"
+          ]
+        },
+        {
+          "query_id": "q_082",
+          "category": "Time/App Filtered",
+          "query": "amazon headphones 5 days back",
+          "target_capture_id": "cap_gold_082",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 21.14,
+          "top_hit_ids": [
+            "cap_gold_082",
+            "cap_dist_09661",
+            "cap_dist_06176",
+            "cap_dist_01347",
+            "cap_dist_04272"
+          ]
+        },
+        {
+          "query_id": "q_083",
+          "category": "Time/App Filtered",
+          "query": "docker error in terminal 4 days ago",
+          "target_capture_id": "cap_gold_083",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 20.674,
+          "top_hit_ids": [
+            "cap_gold_083",
+            "cap_dist_00518",
+            "cap_dist_00374",
+            "cap_dist_00534",
+            "cap_dist_00390"
+          ]
+        },
+        {
+          "query_id": "q_084",
+          "category": "Time/App Filtered",
+          "query": "github pull request 8 days ago",
+          "target_capture_id": "cap_gold_084",
+          "rank": 3,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.333333,
+          "latency_ms": 31.119,
+          "top_hit_ids": [
+            "cap_dist_00282",
+            "cap_dist_00346",
+            "cap_gold_084"
+          ]
+        },
+        {
+          "query_id": "q_085",
+          "category": "Time/App Filtered",
+          "query": "python async bug in vs code 6 days ago",
+          "target_capture_id": "cap_gold_085",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 71.968,
+          "top_hit_ids": [
+            "cap_gold_085",
+            "cap_dist_00221",
+            "cap_dist_00381",
+            "cap_dist_07762",
+            "cap_dist_02922"
+          ]
+        },
+        {
+          "query_id": "q_086",
+          "category": "Noisy OCR",
+          "query": "highlander casual shirt price",
+          "target_capture_id": "cap_gold_086",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 45.092,
+          "top_hit_ids": [
+            "cap_gold_086",
+            "cap_dist_00001",
+            "cap_gold_042",
+            "cap_gold_076",
+            "cap_gold_066"
+          ]
+        },
+        {
+          "query_id": "q_087",
+          "category": "Noisy OCR",
+          "query": "sqlite3 OperationalError database is locked",
+          "target_capture_id": "cap_gold_087",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 43.85,
+          "top_hit_ids": [
+            "cap_gold_021",
+            "cap_gold_001",
+            "cap_dist_00230",
+            "cap_dist_00486",
+            "cap_dist_00534"
+          ]
+        },
+        {
+          "query_id": "q_088",
+          "category": "Noisy OCR",
+          "query": "hotel booking confirmation",
+          "target_capture_id": "cap_gold_088",
+          "rank": 3,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.333333,
+          "latency_ms": 18.644,
+          "top_hit_ids": [
+            "cap_dist_00003",
+            "cap_dist_00004",
+            "cap_gold_088",
+            "cap_gold_081"
+          ]
+        },
+        {
+          "query_id": "q_089",
+          "category": "Noisy OCR",
+          "query": "barbaad song spotify",
+          "target_capture_id": "cap_gold_089",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 28.531,
+          "top_hit_ids": [
+            "cap_gold_089",
+            "cap_anchor_zara_recent",
+            "cap_dist_00415",
+            "cap_dist_00191",
+            "cap_dist_00095"
+          ]
+        },
+        {
+          "query_id": "q_090",
+          "category": "Noisy OCR",
+          "query": "kubernetes pod crashloopbackoff",
+          "target_capture_id": "cap_gold_090",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 19.979,
+          "top_hit_ids": [
+            "cap_gold_063",
+            "cap_gold_090",
+            "cap_gold_018",
+            "cap_gold_083",
+            "cap_gold_071"
+          ]
+        },
+        {
+          "query_id": "q_091",
+          "category": "Noisy OCR",
+          "query": "python virtual environment activate",
+          "target_capture_id": "cap_gold_091",
+          "rank": null,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.0,
+          "latency_ms": 63.336,
+          "top_hit_ids": [
+            "cap_dist_08499",
+            "cap_dist_00715",
+            "cap_dist_02659",
+            "cap_dist_06155",
+            "cap_dist_08835"
+          ]
+        },
+        {
+          "query_id": "q_092",
+          "category": "Noisy OCR",
+          "query": "postgresql connection refused port 5432",
+          "target_capture_id": "cap_gold_092",
+          "rank": 9,
+          "hit_at_5": false,
+          "reciprocal_rank": 0.111111,
+          "latency_ms": 35.711,
+          "top_hit_ids": [
+            "cap_gold_008",
+            "cap_dist_00599",
+            "cap_dist_00295",
+            "cap_dist_00183",
+            "cap_dist_00535"
+          ]
+        },
+        {
+          "query_id": "q_093",
+          "category": "Noisy OCR",
+          "query": "monthly electricity bill payment receipt",
+          "target_capture_id": "cap_gold_093",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 33.105,
+          "top_hit_ids": [
+            "cap_gold_093",
+            "cap_gold_039",
+            "cap_dist_00004",
+            "cap_gold_033",
+            "cap_gold_070"
+          ]
+        },
+        {
+          "query_id": "q_094",
+          "category": "Noisy OCR",
+          "query": "webpack bundle size analyzer report",
+          "target_capture_id": "cap_gold_094",
+          "rank": 2,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.5,
+          "latency_ms": 28.232,
+          "top_hit_ids": [
+            "cap_gold_075",
+            "cap_gold_094",
+            "cap_gold_009",
+            "cap_dist_07915",
+            "cap_dist_01451"
+          ]
+        },
+        {
+          "query_id": "q_095",
+          "category": "Noisy OCR",
+          "query": "machine learning gradient descent loss",
+          "target_capture_id": "cap_gold_095",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 19.934,
+          "top_hit_ids": [
+            "cap_gold_095",
+            "cap_gold_023"
+          ]
+        },
+        {
+          "query_id": "q_096",
+          "category": "Noisy OCR",
+          "query": "docker compose volume mount permission",
+          "target_capture_id": "cap_gold_096",
+          "rank": 3,
+          "hit_at_5": true,
+          "reciprocal_rank": 0.333333,
+          "latency_ms": 29.914,
+          "top_hit_ids": [
+            "cap_gold_083",
+            "cap_dist_00007",
+            "cap_gold_096",
+            "cap_gold_059",
+            "cap_dist_07720"
+          ]
+        },
+        {
+          "query_id": "q_097",
+          "category": "Noisy OCR",
+          "query": "gitlab runner pipeline build failed",
+          "target_capture_id": "cap_gold_097",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 75.674,
+          "top_hit_ids": [
+            "cap_gold_097"
+          ]
+        },
+        {
+          "query_id": "q_098",
+          "category": "Noisy OCR",
+          "query": "angular router navigation sidebar menu",
+          "target_capture_id": "cap_gold_098",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 31.857,
+          "top_hit_ids": [
+            "cap_gold_098",
+            "cap_gold_074",
+            "cap_dist_07561",
+            "cap_dist_08477",
+            "cap_dist_01590"
+          ]
+        },
+        {
+          "query_id": "q_099",
+          "category": "Noisy OCR",
+          "query": "flight boarding pass terminal gate",
+          "target_capture_id": "cap_gold_099",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 64.888,
+          "top_hit_ids": [
+            "cap_gold_099",
+            "cap_dist_06661",
+            "cap_dist_07829",
+            "cap_dist_07521",
+            "cap_dist_08933"
+          ]
+        },
+        {
+          "query_id": "q_100",
+          "category": "Noisy OCR",
+          "query": "quarterly sprint velocity burndown chart",
+          "target_capture_id": "cap_gold_100",
+          "rank": 1,
+          "hit_at_5": true,
+          "reciprocal_rank": 1.0,
+          "latency_ms": 67.16,
+          "top_hit_ids": [
+            "cap_gold_100",
+            "cap_dist_02449",
+            "cap_dist_09321",
+            "cap_dist_01489",
+            "cap_dist_02273"
+          ]
+        }
+      ]
+    }
+  }
+}

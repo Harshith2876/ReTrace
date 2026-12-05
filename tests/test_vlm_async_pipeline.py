@@ -11,7 +11,7 @@ from types import ModuleType, SimpleNamespace
 import numpy as np
 from PIL import Image
 
-from ghosttrace.capture.media_filter import get_power_status
+from ghosttrace.capture.media_filter import PowerStatus, get_power_status
 from ghosttrace.capture.ram_capture import CapturedFrame
 from ghosttrace.capture.vlm_queue import LatestFrameVLMQueue
 from ghosttrace.cli import main as cli_main
@@ -76,7 +76,9 @@ def test_ollama_extractor_downscales_512px_passes_options_and_wipes_buffers(
     assert cfg.vlm_max_dim == 512
     assert cfg.vlm_max_calls_per_min == 5
     assert cfg.vlm_timeout_sec == 25.0
-    assert cfg.vlm_pause_on_battery is True
+    assert cfg.vlm_pause_on_battery is False
+    assert cfg.vlm_pause_on_low_battery is True
+    assert cfg.vlm_low_battery_percent == 30
 
     extractor = OllamaSmolVLMExtractor(cfg)
     big_frame = _make_frame(40, 1000, width=1920, height=1080)
@@ -262,24 +264,56 @@ def test_selective_vlm_routing_battery_and_cooldown() -> None:
     ]:
         ok, reason = should_run_vlm(
             UIAContext(app_name=app, window_title=title, source_uri=uri, ui_text=ui_text),
+            power_status=PowerStatus(on_battery=False),
             config=cfg,
         )
         assert ok is True, f"Expected VLM trigger for {app} ({title}), got False: {reason}"
 
-    # Battery guardrail (psutil-compatible battery_reader): skips VLM on battery even at 80%
-    power_on_battery = get_power_status(
+    # Battery guardrail: runs on battery at >= 30%, pauses strictly below 30%
+    power_on_battery_ok = get_power_status(
         vlm_config=cfg,
         battery_reader=lambda: SimpleNamespace(percent=80, power_plugged=False),
     )
-    assert power_on_battery.on_battery is True
-    assert power_on_battery.pause_vlm is True
+    assert power_on_battery_ok.on_battery is True
+    assert power_on_battery_ok.pause_vlm is False
+
+    power_at_30 = get_power_status(
+        vlm_config=cfg,
+        battery_reader=lambda: SimpleNamespace(percent=30, power_plugged=False),
+    )
+    assert power_at_30.on_battery is True
+    assert power_at_30.pause_vlm is False
+
+    power_low_battery = get_power_status(
+        vlm_config=cfg,
+        battery_reader=lambda: SimpleNamespace(percent=29, power_plugged=False),
+    )
+    assert power_low_battery.on_battery is True
+    assert power_low_battery.is_vlm_low_battery is True
+    assert power_low_battery.pause_vlm is True
+    assert power_low_battery.vlm_pause_reason is not None
+    assert "29%" in power_low_battery.vlm_pause_reason
+
+    # Hysteresis: stays paused at 30% and 32% when previously paused, resumes at 33%
+    power_hyst_30 = get_power_status(
+        vlm_config=cfg,
+        battery_reader=lambda: SimpleNamespace(percent=30, power_plugged=False),
+        was_vlm_paused_low_battery=True,
+    )
+    assert power_hyst_30.pause_vlm is True
+    power_hyst_33 = get_power_status(
+        vlm_config=cfg,
+        battery_reader=lambda: SimpleNamespace(percent=33, power_plugged=False),
+        was_vlm_paused_low_battery=True,
+    )
+    assert power_hyst_33.pause_vlm is False
 
     # Also verify real psutil.sensors_battery path when battery_reader is omitted
     import psutil
 
     prev_sensors_battery = psutil.sensors_battery
     try:
-        psutil.sensors_battery = lambda: SimpleNamespace(percent=65, power_plugged=False)  # type: ignore[assignment]
+        psutil.sensors_battery = lambda: SimpleNamespace(percent=25, power_plugged=False)  # type: ignore[assignment]
         psutil_power = get_power_status(vlm_config=cfg)
         assert psutil_power.on_battery is True
         assert psutil_power.pause_vlm is True
@@ -292,25 +326,37 @@ def test_selective_vlm_routing_battery_and_cooldown() -> None:
         source_uri="https://www.myntra.com/sale",
         ui_text="Shop now",
     )
-    ok_bat, _ = should_run_vlm(myntra_uia, power_status=power_on_battery, config=cfg)
+    ok_bat, reason_bat = should_run_vlm(myntra_uia, power_status=power_low_battery, config=cfg)
     assert ok_bat is False
+    assert "low battery" in reason_bat.lower()
 
-    # Per-minute cooldown (vlm_max_calls_per_min = 5)
-    limiter = VLMCooldownTracker(max_calls_per_min=cfg.vlm_max_calls_per_min)
+    # Battery-aware rate limit (vlm_max_calls_per_min_battery = 2)
+    bat_limiter = VLMCooldownTracker(max_calls_per_min=cfg.vlm_max_calls_per_min)
     t0 = 1000.0
-    assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 1, record_if_allowed=True)[0] is True
-    assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 5, record_if_allowed=True)[0] is True
-    assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 10, record_if_allowed=True)[0] is True
-    assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 12, record_if_allowed=True)[0] is True
-    assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 15, record_if_allowed=True)[0] is True
+    assert should_run_vlm(myntra_uia, power_status=power_on_battery_ok, config=cfg, rate_limiter=bat_limiter, now_s=t0 + 1, record_if_allowed=True)[0] is True
+    assert should_run_vlm(myntra_uia, power_status=power_on_battery_ok, config=cfg, rate_limiter=bat_limiter, now_s=t0 + 5, record_if_allowed=True)[0] is True
+    ok_bat_3rd, reason_bat_3rd = should_run_vlm(
+        myntra_uia, power_status=power_on_battery_ok, config=cfg, rate_limiter=bat_limiter, now_s=t0 + 10, record_if_allowed=True
+    )
+    assert ok_bat_3rd is False
+    assert "cooldown" in reason_bat_3rd.lower()
+
+    # Per-minute cooldown on AC power (vlm_max_calls_per_min = 5)
+    ac_power = PowerStatus(on_battery=False)
+    limiter = VLMCooldownTracker(max_calls_per_min=cfg.vlm_max_calls_per_min)
+    assert should_run_vlm(myntra_uia, power_status=ac_power, config=cfg, rate_limiter=limiter, now_s=t0 + 1, record_if_allowed=True)[0] is True
+    assert should_run_vlm(myntra_uia, power_status=ac_power, config=cfg, rate_limiter=limiter, now_s=t0 + 5, record_if_allowed=True)[0] is True
+    assert should_run_vlm(myntra_uia, power_status=ac_power, config=cfg, rate_limiter=limiter, now_s=t0 + 10, record_if_allowed=True)[0] is True
+    assert should_run_vlm(myntra_uia, power_status=ac_power, config=cfg, rate_limiter=limiter, now_s=t0 + 12, record_if_allowed=True)[0] is True
+    assert should_run_vlm(myntra_uia, power_status=ac_power, config=cfg, rate_limiter=limiter, now_s=t0 + 15, record_if_allowed=True)[0] is True
     # 6th call within 60s must be throttled
     ok_6th, reason_6th = should_run_vlm(
-        myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 20, record_if_allowed=True
+        myntra_uia, power_status=ac_power, config=cfg, rate_limiter=limiter, now_s=t0 + 20, record_if_allowed=True
     )
     assert ok_6th is False
     assert "cooldown" in reason_6th.lower()
     # After 60s window expires from t0+1, slot re-opens
-    assert should_run_vlm(myntra_uia, config=cfg, rate_limiter=limiter, now_s=t0 + 62, record_if_allowed=True)[0] is True
+    assert should_run_vlm(myntra_uia, power_status=ac_power, config=cfg, rate_limiter=limiter, now_s=t0 + 62, record_if_allowed=True)[0] is True
 
 
 def test_end_to_end_async_pipeline_enrichment_and_privacy_drop(

@@ -69,9 +69,17 @@ Rather than running a heavy vision model on every frame, ReTrace escalates acros
 | **Compact Record Footprint** | **~1–2 KB / capture** | ~1 MB/day estimated SQLite growth under normal desktop use |
 | **Async VLM Pass (`SmolVLM2-256M`, CPU)** | **~15.0 s** | 512 px (~31–32 KB) in-RAM JPEG via Ollama; strictly offloaded to `capacity = 1` background queue |
 | **Embedding Model** | **384-dim ONNX (~80 MB)** | `sentence-transformers/all-MiniLM-L6-v2` via `fastembed` |
-| **30-Min Resident RAM Baseline** | `[TBD: e.g., 210 MB → 225 MB]` | *Run 30-min baseline script and insert your measured start/end RSS* |
-| **Live Spotlight Search Latency** | `[TBD: e.g., <25 ms]` | *Insert measured median Hybrid + Keyset query latency* |
+| **Hybrid Search Latency (`10,110` captures)** | **32.12 ms p50 / 72.15 ms p95** | Benchmarked across `40,410` chunks (`evals/run_retrieval_eval.py`) |
 
+### Retrieval Evaluation (`10,110` Captures / `40,410` Chunks, `100` Golden Queries)
+
+Evaluated on an isolated synthetic benchmark (`evals/golden_queries.json`) spanning exact error codes, zero-overlap synonyms, visual descriptions, multi-day time/app filters, and simulated `Windows.Media.Ocr` character typos:
+
+| Mode | Recall@5 | MRR@10 | p50 Latency | p95 Latency | Notes |
+| --- | ---: | ---: | ---: | ---: | --- |
+| **BM25-only (SQLite FTS5)** | 75.0% | 0.7083 | 12.41 ms | 53.69 ms | 100% R@5 on exact codes; 0% on pure synonyms; 66.7% on noisy OCR |
+| **Dense-only (`all-MiniLM-L6-v2`)** | 93.0% | 0.8675 | 26.10 ms | 44.56 ms | Strong on synonyms (85.0%) & noisy OCR (86.7%); slips on exact codes (95.0%) |
+| **Hybrid RRF (BM25 + Dense)** | **91.0%** | **0.8501** | **32.12 ms** | **72.15 ms** | Preserves exact-code precision (0.925 MRR), 100% time/app recall, & 80% noisy-OCR recall |
 ---
 
 ## Local Setup & Usage

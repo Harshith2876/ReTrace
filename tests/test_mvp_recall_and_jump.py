@@ -95,7 +95,10 @@ def test_default_vlm_disabled_and_allowed_apps_filtering(tmp_path) -> None:
         assert cfg.vlm.vlm_max_dim == 512
         assert cfg.vlm.vlm_max_calls_per_min == 5
         assert cfg.vlm.vlm_timeout_sec == 25.0
-        assert cfg.vlm.vlm_pause_on_battery is True
+        assert cfg.vlm.vlm_pause_on_battery is False
+        assert cfg.vlm.vlm_pause_on_low_battery is True
+        assert cfg.vlm.vlm_low_battery_percent == 30
+        assert cfg.vlm.vlm_max_calls_per_min_battery == 2
         cfg.vlm.vlm_enabled = False
         assert cfg.recall.hotkey == "alt+space"
         assert cfg.recall.top_k == 5

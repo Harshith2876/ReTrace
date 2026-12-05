@@ -177,7 +177,7 @@ def test_rrf_fusion_boosts_dual_match_and_temporal_expansion(tmp_path) -> None:
         assert hit.capture.capture_id == "cap_mid"
         assert hit.matched_chunks[0].bm25_rank == 1
         assert hit.matched_chunks[0].vector_rank == 1
-        assert hit.rrf_score == pytest.approx(2.0 / 61.0)
+        assert hit.rrf_score == pytest.approx(2.35 / 61.0)
         assert hit.prev_capture is not None
         assert hit.prev_capture.capture_id == "cap_prev"
         assert hit.next_capture is not None

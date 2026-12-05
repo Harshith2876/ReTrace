@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import Literal
 
+import numpy as np
 from pydantic import BaseModel, Field
 
 from ghosttrace.config import IndexingConfig, RecallConfig, load_config
@@ -35,10 +38,11 @@ from ghosttrace.schemas import CaptureRecord, ChunkType
 from ghosttrace.storage.db import get_known_sources, list_timeline_cursor, search_chunks_fts
 from ghosttrace.storage.indexer import (
     TextEmbedder,
-    cosine_similarity,
     create_embedder,
-    unpack_embedding,
 )
+
+RetrievalMode = Literal["hybrid", "bm25", "dense"]
+_HYBRID_DENSE_WEIGHT = 1.35
 
 
 def _sanitize_fts_query(query: str) -> str:
@@ -46,7 +50,7 @@ def _sanitize_fts_query(query: str) -> str:
     tokens = re.findall(r"[A-Za-z0-9_]+", query)
     if not tokens:
         return ""
-    return " OR ".join(f'"{tok}"*' for tok in tokens)
+    return " OR ".join(f'"{tok}"*' if len(tok) >= 3 else f'"{tok}"' for tok in tokens)
 
 
 _LEGACY_NOISE_SQL = (
@@ -120,6 +124,25 @@ class SearchResult(BaseModel):
     query_plan: QueryPlan | None = None
 
 
+@dataclass
+class _VectorIndexCache:
+    """In-memory L2-normalized embedding matrix and parallel metadata arrays."""
+
+    dim: int
+    db_total_chunks: int
+    db_max_rowid: int
+    db_active_captures: int
+    matrix: np.ndarray
+    chunk_ids: np.ndarray
+    capture_ids: np.ndarray
+    chunk_types: np.ndarray
+    content_texts: list[str]
+    captured_at_ms: np.ndarray
+    app_names: np.ndarray
+    source_uris: np.ndarray
+    is_deleted: np.ndarray
+
+
 class HybridSearcher:
     """Executes BM25 + vector similarity search fused via Reciprocal Rank Fusion."""
 
@@ -142,6 +165,110 @@ class HybridSearcher:
         self.last_temporal_reference: TemporalReferenceInfo | None = None
         self.last_window_minutes: int | None = None
         self.last_next_window_minutes: int | None = None
+        self._vector_cache: _VectorIndexCache | None = None
+        self._vector_cache_lock = threading.Lock()
+
+    def _get_or_build_vector_cache(self, expected_dim: int) -> _VectorIndexCache:
+        """Build or reuse the contiguous L2-normalized NumPy vector matrix cache."""
+        row_stats = self.conn.execute(
+            "SELECT COUNT(*) AS cnt, COALESCE(MAX(rowid), 0) AS max_rid FROM chunks"
+        ).fetchone()
+        cap_stats = self.conn.execute(
+            "SELECT COUNT(*) AS cnt FROM captures WHERE is_deleted = 0"
+        ).fetchone()
+        total_chunks = int(row_stats["cnt"]) if row_stats is not None else 0
+        max_rowid = int(row_stats["max_rid"]) if row_stats is not None else 0
+        active_captures = int(cap_stats["cnt"]) if cap_stats is not None else 0
+
+        with self._vector_cache_lock:
+            cached = self._vector_cache
+            if (
+                cached is not None
+                and cached.dim == expected_dim
+                and cached.db_total_chunks == total_chunks
+                and cached.db_max_rowid == max_rowid
+                and cached.db_active_captures == active_captures
+            ):
+                return cached
+
+            rows = self.conn.execute(
+                f"""
+                SELECT
+                    c.chunk_id,
+                    c.capture_id,
+                    c.chunk_type,
+                    c.content_text,
+                    c.embedding,
+                    c.embedding_dim,
+                    cap.captured_at_ms,
+                    LOWER(cap.app_name) AS app_name,
+                    LOWER(COALESCE(cap.source_uri, '')) AS source_uri,
+                    cap.is_deleted
+                FROM chunks AS c
+                JOIN captures AS cap ON cap.capture_id = c.capture_id
+                WHERE c.embedding IS NOT NULL
+                {_LEGACY_NOISE_SQL}
+                """
+            ).fetchall()
+
+            expected_bytes = expected_dim * 4
+            blobs: list[bytes] = []
+            c_ids: list[str] = []
+            cap_ids: list[str] = []
+            c_types: list[ChunkType] = []
+            c_texts: list[str] = []
+            ts_list: list[int] = []
+            apps: list[str] = []
+            uris: list[str] = []
+            deleted_list: list[bool] = []
+
+            for row in rows:
+                stored_dim = row["embedding_dim"]
+                if stored_dim is not None and stored_dim != expected_dim:
+                    continue
+                blob = row["embedding"]
+                if not blob or len(blob) != expected_bytes:
+                    continue
+                blobs.append(blob)
+                c_ids.append(str(row["chunk_id"]))
+                cap_ids.append(str(row["capture_id"]))
+                c_types.append(row["chunk_type"])
+                c_texts.append(str(row["content_text"] or ""))
+                ts_list.append(int(row["captured_at_ms"]))
+                apps.append(str(row["app_name"] or ""))
+                uris.append(str(row["source_uri"] or ""))
+                deleted_list.append(bool(row["is_deleted"]))
+
+            if blobs:
+                raw_bytes = b"".join(blobs)
+                matrix = np.array(
+                    np.frombuffer(raw_bytes, dtype="<f4").reshape(len(blobs), expected_dim),
+                    dtype=np.float32,
+                    copy=True,
+                )
+                norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+                norms[norms == 0.0] = 1.0
+                matrix /= norms
+            else:
+                matrix = np.empty((0, expected_dim), dtype=np.float32)
+
+            new_cache = _VectorIndexCache(
+                dim=expected_dim,
+                db_total_chunks=total_chunks,
+                db_max_rowid=max_rowid,
+                db_active_captures=active_captures,
+                matrix=matrix,
+                chunk_ids=np.array(c_ids, dtype=object),
+                capture_ids=np.array(cap_ids, dtype=object),
+                chunk_types=np.array(c_types, dtype=object),
+                content_texts=c_texts,
+                captured_at_ms=np.array(ts_list, dtype=np.int64),
+                app_names=np.array(apps, dtype=object),
+                source_uris=np.array(uris, dtype=object),
+                is_deleted=np.array(deleted_list, dtype=bool),
+            )
+            self._vector_cache = new_cache
+            return new_cache
 
     def _vector_search(
         self,
@@ -157,79 +284,94 @@ class HybridSearcher:
         domain_filter: str | None = None,
     ) -> list[tuple[str, str, ChunkType, str, float]]:
         """Return [(chunk_id, capture_id, chunk_type, content_text, cosine_score)] sorted desc."""
+        if limit <= 0:
+            return []
+        if capture_ids is not None and not capture_ids:
+            return []
+
         query_vecs = self.embedder.embed([query])
         if not query_vecs or not query_vecs[0]:
             return []
-        q_vec = query_vecs[0]
-        expected_dim = len(q_vec)
+        q_arr = np.asarray(query_vecs[0], dtype=np.float32)
+        q_norm = float(np.linalg.norm(q_arr))
+        if q_norm == 0.0:
+            return []
+        q_arr = q_arr / q_norm
+        expected_dim = int(q_arr.shape[0])
 
-        deleted_filter = "" if include_deleted else "AND cap.is_deleted = 0"
-        extra_clauses: list[str] = []
-        params: list[object] = []
+        cache = self._get_or_build_vector_cache(expected_dim)
+        total_rows = int(cache.matrix.shape[0])
+        if total_rows == 0:
+            return []
+
+        mask = np.ones(total_rows, dtype=bool)
+        needs_filter = False
+        if not include_deleted and bool(np.any(cache.is_deleted)):
+            mask &= ~cache.is_deleted
+            needs_filter = True
         if capture_ids is not None:
-            if not capture_ids:
-                return []
-            placeholders = ",".join("?" for _ in capture_ids)
-            extra_clauses.append(f"AND c.capture_id IN ({placeholders})")
-            params.extend(capture_ids)
+            mask &= np.isin(cache.capture_ids, list(capture_ids))
+            needs_filter = True
         if min_ts_ms is not None:
-            extra_clauses.append("AND cap.captured_at_ms >= ?")
-            params.append(min_ts_ms)
+            mask &= cache.captured_at_ms >= min_ts_ms
+            needs_filter = True
         if max_ts_ms is not None:
-            extra_clauses.append("AND cap.captured_at_ms <= ?")
-            params.append(max_ts_ms)
+            mask &= cache.captured_at_ms <= max_ts_ms
+            needs_filter = True
         if exclude_capture_id is not None:
-            extra_clauses.append("AND cap.capture_id != ?")
-            params.append(exclude_capture_id)
+            mask &= cache.capture_ids != exclude_capture_id
+            needs_filter = True
         if app_name and app_name.strip():
-            extra_clauses.append("AND LOWER(cap.app_name) = ?")
-            params.append(app_name.strip().lower())
+            mask &= cache.app_names == app_name.strip().lower()
+            needs_filter = True
         if domain_filter and domain_filter.strip():
-            extra_clauses.append("AND LOWER(COALESCE(cap.source_uri, '')) LIKE ?")
-            params.append(f"%{domain_filter.strip().lower()}%")
+            dom = domain_filter.strip().lower()
+            mask &= np.fromiter(
+                (dom in u for u in cache.source_uris),
+                dtype=bool,
+                count=total_rows,
+            )
+            needs_filter = True
 
-        extra_sql = " ".join(extra_clauses)
-        rows = self.conn.execute(
-            f"""
-            SELECT
-                c.chunk_id,
-                c.capture_id,
-                c.chunk_type,
-                c.content_text,
-                c.embedding,
-                c.embedding_dim
-            FROM chunks AS c
-            JOIN captures AS cap ON cap.capture_id = c.capture_id
-            WHERE c.embedding IS NOT NULL
-            {deleted_filter}
-            {_LEGACY_NOISE_SQL}
-            {extra_sql}
-            """,
-            params,
-        ).fetchall()
+        if needs_filter:
+            filtered_indices = np.flatnonzero(mask)
+            if filtered_indices.size == 0:
+                return []
+            scores = cache.matrix[filtered_indices] @ q_arr
+        else:
+            filtered_indices = None
+            scores = cache.matrix @ q_arr
 
-        scored: list[tuple[str, str, ChunkType, str, float]] = []
-        for row in rows:
-            stored_dim = row["embedding_dim"]
-            if stored_dim is not None and stored_dim != expected_dim:
-                continue
-            vec = unpack_embedding(row["embedding"])
-            if len(vec) != expected_dim:
-                continue
-            sim = cosine_similarity(q_vec, vec)
-            if sim > 0.0:
-                scored.append(
-                    (
-                        row["chunk_id"],
-                        row["capture_id"],
-                        row["chunk_type"],
-                        row["content_text"],
-                        sim,
-                    )
+        n_cand = int(scores.shape[0])
+        if n_cand == 0:
+            return []
+        k = min(limit, n_cand)
+        if k < n_cand:
+            top_local = np.argpartition(scores, -k)[-k:]
+        else:
+            top_local = np.arange(n_cand)
+
+        top_local = top_local[scores[top_local] > 0.0]
+        if top_local.size == 0:
+            return []
+        order = top_local[np.argsort(scores[top_local])[::-1]]
+
+        win_global = (
+            filtered_indices[order] if filtered_indices is not None else order
+        )
+        results: list[tuple[str, str, ChunkType, str, float]] = []
+        for local_pos, g_idx_val in enumerate(win_global):
+            g_idx = int(g_idx_val)
+            results.append(
+                (
+                    str(cache.chunk_ids[g_idx]),
+                    str(cache.capture_ids[g_idx]),
+                    cache.chunk_types[g_idx],
+                    cache.content_texts[g_idx],
+                    float(scores[int(order[local_pos])]),
                 )
-
-        scored.sort(key=lambda item: item[4], reverse=True)
-        return scored[:limit]
+            )
+        return results
 
     def _like_search(
         self,
@@ -343,6 +485,7 @@ class HybridSearcher:
         max_ts_ms: int | None = None,
         dismissed_filters: set[str] | None = None,
         selected_occurrence_id: str | None = None,
+        retrieval_mode: RetrievalMode = "hybrid",
     ) -> list[SearchHit]:
         """Run relational temporal search (when applicable) or hybrid BM25 + vector search."""
         return self.search_with_metadata(
@@ -360,6 +503,7 @@ class HybridSearcher:
             max_ts_ms=max_ts_ms,
             dismissed_filters=dismissed_filters,
             selected_occurrence_id=selected_occurrence_id,
+            retrieval_mode=retrieval_mode,
         ).hits
 
     def _pure_filter_fast_path(
@@ -431,8 +575,12 @@ class HybridSearcher:
         max_ts_ms: int | None = None,
         dismissed_filters: set[str] | None = None,
         selected_occurrence_id: str | None = None,
+        retrieval_mode: RetrievalMode = "hybrid",
     ) -> SearchResult:
         """Run relational temporal, pure-filter chronological, or SQL-prefiltered hybrid search."""
+        if retrieval_mode not in {"hybrid", "bm25", "dense"}:
+            raise ValueError(f"Unsupported retrieval_mode: {retrieval_mode!r}")
+
         cleaned = query.strip()
         self.last_temporal_anchor = None
         self.last_temporal_reference = None
@@ -467,6 +615,7 @@ class HybridSearcher:
                 expand_neighbors=expand_neighbors,
                 include_deleted=include_deleted,
                 selected_occurrence_id=selected_occurrence_id,
+                retrieval_mode=retrieval_mode,
             )
             if temporal_result is not None:
                 self.last_temporal_reference = temporal_result.temporal_reference
@@ -509,6 +658,7 @@ class HybridSearcher:
             max_ts_ms=effective_max_ts,
             browser_hint=plan.browser_hint,
             sort_by=plan.sort_by,
+            retrieval_mode=retrieval_mode,
         )
         return SearchResult(hits=hits, query_plan=plan)
 
@@ -528,11 +678,15 @@ class HybridSearcher:
         browser_hint: bool = False,
         sort_by: Literal["relevance", "recency"] = "relevance",
         dedup_pages: bool = True,
+        retrieval_mode: RetrievalMode = "hybrid",
     ) -> list[SearchHit]:
         top_limit = limit
         k = self.config.rrf_k
         bm25_pool = max(self.config.bm25_top_k, top_limit * 3)
         vector_pool = max(self.config.vector_top_k, top_limit * 3)
+        use_bm25 = retrieval_mode in {"hybrid", "bm25"}
+        use_dense = retrieval_mode in {"hybrid", "dense"}
+        use_like = retrieval_mode == "hybrid"
 
         vec_text = (vector_query if vector_query is not None else cleaned).strip()
         fts_query = _sanitize_fts_query(cleaned)
@@ -547,7 +701,7 @@ class HybridSearcher:
                 app_name=app_name,
                 domain_filter=domain_filter,
             )
-            if fts_query
+            if (use_bm25 and fts_query)
             else []
         )
         vec_rows = (
@@ -560,8 +714,11 @@ class HybridSearcher:
                 app_name=app_name,
                 domain_filter=domain_filter,
             )
-            if vec_text
+            if (use_dense and vec_text)
             else []
+        )
+        has_qualifying_vec = any(
+            row[4] >= self.config.min_semantic_score for row in vec_rows
         )
         like_rows = (
             self._like_search(
@@ -573,7 +730,7 @@ class HybridSearcher:
                 app_name=app_name,
                 domain_filter=domain_filter,
             )
-            if cleaned
+            if (use_like and cleaned and not bm25_rows and not has_qualifying_vec)
             else []
         )
 
@@ -623,13 +780,14 @@ class HybridSearcher:
         capture_has_keyword: dict[str, bool] = defaultdict(bool)
         capture_max_vec: dict[str, float] = defaultdict(float)
 
+        dense_weight = _HYBRID_DENSE_WEIGHT if retrieval_mode == "hybrid" else 1.0
         for cid, meta in chunk_meta.items():
             r_bm25 = bm25_ranks.get(cid)
             r_vec = vec_ranks.get(cid)
             r_like = like_ranks.get(cid)
             v_score = vec_scores.get(cid)
             rrf_score = (1.0 / (k + r_bm25) if r_bm25 is not None else 0.0) + (
-                1.0 / (k + r_vec) if r_vec is not None else 0.0
+                dense_weight / (k + r_vec) if r_vec is not None else 0.0
             )
             if r_bm25 is None and r_vec is None and r_like is not None:
                 rrf_score = 1.0 / (k + r_like)
@@ -655,7 +813,7 @@ class HybridSearcher:
                 capture_best_score[cap_id] = rrf_score
 
         hydrated_caps: dict[str, CaptureRecord] = {}
-        if app_cue_query or (browser_hint and not app_name):
+        if retrieval_mode == "hybrid" and (app_cue_query or (browser_hint and not app_name)):
             for cap_id in list(capture_best_score.keys()):
                 cap = self._fetch_capture(cap_id, include_deleted=include_deleted)
                 if cap is not None and not _is_legacy_shell_capture(cap):
@@ -944,6 +1102,7 @@ class HybridSearcher:
         max_ts_ms: int | None = None,
         domain_filter: str | None = None,
         include_deleted: bool = False,
+        retrieval_mode: RetrievalMode = "hybrid",
     ) -> tuple[list[TemporalOccurrence], dict[str, CaptureRecord]]:
         """Resolve all distinct episodes for a reference event, sorted newest-first."""
         pool_limit = max(30, self.config.max_occurrences * 8)
@@ -957,6 +1116,7 @@ class HybridSearcher:
             include_deleted=include_deleted,
             app_cue_query=parsed.reference_query,
             dedup_pages=False,
+            retrieval_mode=retrieval_mode,
         )
         if not ref_hits:
             return [], {}
@@ -1009,6 +1169,7 @@ class HybridSearcher:
         expand_neighbors: bool,
         include_deleted: bool,
         seen_capture_ids: set[str] | None = None,
+        retrieval_mode: RetrievalMode = "hybrid",
     ) -> list[SearchHit]:
         if min_ts_ms > max_ts_ms:
             return []
@@ -1016,6 +1177,9 @@ class HybridSearcher:
         k = self.config.rrf_k
         bm25_pool = max(self.config.bm25_top_k * 3, limit * 3, 60)
         vector_pool = max(self.config.vector_top_k, limit * 3, 30)
+        use_bm25 = retrieval_mode in {"hybrid", "bm25"}
+        use_dense = retrieval_mode in {"hybrid", "dense"}
+        use_like = retrieval_mode == "hybrid"
 
         fts_query = _sanitize_fts_query(parsed.target_query)
         bm25_rows = (
@@ -1029,26 +1193,37 @@ class HybridSearcher:
                 exclude_capture_id=ref_cap.capture_id,
                 app_name=app_name,
             )
-            if fts_query
+            if (use_bm25 and fts_query)
             else []
         )
-        vec_rows = self._vector_search(
-            parsed.target_query,
-            limit=vector_pool,
-            include_deleted=include_deleted,
-            min_ts_ms=min_ts_ms,
-            max_ts_ms=max_ts_ms,
-            exclude_capture_id=ref_cap.capture_id,
-            app_name=app_name,
+        vec_rows = (
+            self._vector_search(
+                parsed.target_query,
+                limit=vector_pool,
+                include_deleted=include_deleted,
+                min_ts_ms=min_ts_ms,
+                max_ts_ms=max_ts_ms,
+                exclude_capture_id=ref_cap.capture_id,
+                app_name=app_name,
+            )
+            if (use_dense and parsed.target_query.strip())
+            else []
         )
-        like_rows = self._like_search(
-            parsed.target_query,
-            limit=bm25_pool,
-            include_deleted=include_deleted,
-            min_ts_ms=min_ts_ms,
-            max_ts_ms=max_ts_ms,
-            exclude_capture_id=ref_cap.capture_id,
-            app_name=app_name,
+        has_qualifying_vec = any(
+            row[4] >= self.config.min_semantic_score for row in vec_rows
+        )
+        like_rows = (
+            self._like_search(
+                parsed.target_query,
+                limit=bm25_pool,
+                include_deleted=include_deleted,
+                min_ts_ms=min_ts_ms,
+                max_ts_ms=max_ts_ms,
+                exclude_capture_id=ref_cap.capture_id,
+                app_name=app_name,
+            )
+            if (use_like and parsed.target_query.strip() and not bm25_rows and not has_qualifying_vec)
+            else []
         )
 
         window_caps = self._fetch_temporal_window_captures(
@@ -1107,13 +1282,14 @@ class HybridSearcher:
         capture_has_keyword: dict[str, bool] = defaultdict(bool)
         capture_max_vec: dict[str, float] = defaultdict(float)
 
+        dense_weight = _HYBRID_DENSE_WEIGHT if retrieval_mode == "hybrid" else 1.0
         for cid, meta in chunk_meta.items():
             r_bm25 = bm25_ranks.get(cid)
             r_vec = vec_ranks.get(cid)
             r_like = like_ranks.get(cid)
             v_score = vec_scores.get(cid)
             rrf_score = (1.0 / (k + r_bm25) if r_bm25 is not None else 0.0) + (
-                1.0 / (k + r_vec) if r_vec is not None else 0.0
+                dense_weight / (k + r_vec) if r_vec is not None else 0.0
             )
             if r_bm25 is None and r_vec is None and r_like is not None:
                 rrf_score = 1.0 / (k + r_like)
@@ -1148,15 +1324,16 @@ class HybridSearcher:
                 ):
                     window_map[cap_id] = fetched
 
-        for cap_id, cap in window_map.items():
-            cue_boost = compute_app_cue_boost(parsed.target_query, cap.app_name, cap.window_title)
-            prox_boost = 0.015 / (1.0 + abs(cap.captured_at_ms - occ.anchor_ms) / 120_000.0)
-            if cap_id in capture_best_score:
-                capture_best_score[cap_id] += cue_boost + prox_boost
-            elif cue_boost > 0.0:
-                capture_best_score[cap_id] = cue_boost + prox_boost
-                capture_chunks[cap_id] = self._fetch_primary_chunks_for_capture(cap_id)
-                capture_has_keyword[cap_id] = True
+        if retrieval_mode == "hybrid":
+            for cap_id, cap in window_map.items():
+                cue_boost = compute_app_cue_boost(parsed.target_query, cap.app_name, cap.window_title)
+                prox_boost = 0.015 / (1.0 + abs(cap.captured_at_ms - occ.anchor_ms) / 120_000.0)
+                if cap_id in capture_best_score:
+                    capture_best_score[cap_id] += cue_boost + prox_boost
+                elif cue_boost > 0.0:
+                    capture_best_score[cap_id] = cue_boost + prox_boost
+                    capture_chunks[cap_id] = self._fetch_primary_chunks_for_capture(cap_id)
+                    capture_has_keyword[cap_id] = True
 
         ranked_ids = sorted(
             capture_best_score.keys(),
@@ -1253,6 +1430,7 @@ class HybridSearcher:
         include_deleted: bool = False,
         selected_occurrence_id: str | None = None,
         per_occurrence_limit: int = 6,
+        retrieval_mode: RetrievalMode = "hybrid",
     ) -> SearchResult | None:
         occurrences, cap_map = self._resolve_temporal_occurrences(
             parsed,
@@ -1260,6 +1438,7 @@ class HybridSearcher:
             max_ts_ms=max_ts_ms,
             domain_filter=domain_filter,
             include_deleted=include_deleted,
+            retrieval_mode=retrieval_mode,
         )
         if not occurrences:
             return None
@@ -1343,6 +1522,7 @@ class HybridSearcher:
                 app_name=app_name,
                 expand_neighbors=expand_neighbors,
                 include_deleted=include_deleted,
+                retrieval_mode=retrieval_mode,
             )
             return SearchResult(
                 hits=hits,
@@ -1445,6 +1625,7 @@ class HybridSearcher:
                     expand_neighbors=expand_neighbors,
                     include_deleted=include_deleted,
                     seen_capture_ids=seen_capture_ids,
+                    retrieval_mode=retrieval_mode,
                 )
                 all_hits.extend(occ_hits)
 

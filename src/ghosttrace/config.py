@@ -124,8 +124,12 @@ class VLMConfig(BaseModel):
     summary_model: str | None = "qwen2.5:0.5b"
     vlm_max_dim: int = 512
     vlm_max_calls_per_min: int = 5
+    vlm_max_calls_per_min_battery: int = 2
     vlm_timeout_sec: float = 25.0
-    vlm_pause_on_battery: bool = True
+    vlm_pause_on_battery: bool = False
+    vlm_pause_on_low_battery: bool = True
+    vlm_low_battery_percent: int = 30
+    vlm_low_battery_hysteresis_percent: int = 3
     max_payload_bytes: int = 1800
     jpeg_quality: int = 80
     eligible_apps: list[str] = Field(
@@ -202,8 +206,8 @@ class VLMConfig(BaseModel):
         copied = dict(data)
         if "model_name" in copied and "vlm_model" not in copied:
             copied["vlm_model"] = copied.pop("model_name")
-        if "pause_on_low_battery" in copied and "vlm_pause_on_battery" not in copied:
-            copied["vlm_pause_on_battery"] = copied.pop("pause_on_low_battery")
+        if "pause_on_low_battery" in copied and "vlm_pause_on_low_battery" not in copied:
+            copied["vlm_pause_on_low_battery"] = copied.pop("pause_on_low_battery")
         return copied
 
     @property
@@ -222,11 +226,11 @@ class VLMConfig(BaseModel):
 
     @property
     def pause_on_low_battery(self) -> bool:
-        return self.vlm_pause_on_battery
+        return self.vlm_pause_on_low_battery
 
     @pause_on_low_battery.setter
     def pause_on_low_battery(self, value: bool) -> None:
-        self.vlm_pause_on_battery = value
+        self.vlm_pause_on_low_battery = value
 
 
 class SessionConfig(BaseModel):

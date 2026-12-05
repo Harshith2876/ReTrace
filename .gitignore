@@ -15,6 +15,9 @@ dist/
 
 # Runtime data & SQLite databases
 data/
+evals/.tmp_*.sqlite3
+evals/.tmp_*.sqlite3-wal
+evals/.tmp_*.sqlite3-shm
 *.sqlite
 *.sqlite3
 *.sqlite3-wal

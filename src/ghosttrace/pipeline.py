@@ -203,6 +203,7 @@ class IngestionPipeline:
         else:
             self.vlm_extractor = NullVisionExtractor()
         self.power_reader = power_reader
+        self._vlm_paused_low_battery: bool = False
 
         self.debouncer = SettleDebouncer(self.config.capture)
         self.session_tracker = SessionTracker(conn, self.config.session)
@@ -336,7 +337,9 @@ class IngestionPipeline:
                 capture_config=self.config.capture,
                 vlm_config=self.config.vlm,
                 battery_reader=self.power_reader,
+                was_vlm_paused_low_battery=self._vlm_paused_low_battery,
             )
+            self._vlm_paused_low_battery = power.is_vlm_low_battery
             assert frame.rgb_array is not None
             phash_hex = compute_phash(frame.rgb_array)
             debounce_res = self.debouncer.update(
